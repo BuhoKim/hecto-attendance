@@ -23,6 +23,8 @@ export default function ScheduleComparisonPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [fileName, setFileName] = useState('');
+  const [updatedAt, setUpdatedAt] = useState('');
+  const [pending, setPending] = useState(null);
   const entry = entries.find(item => item.id === entryId);
   const employee = employees.find(item => item.emp_no === employeeId);
   const nameMismatch = Boolean(entry && employee && entry.name.trim() !== employee.name.trim());
@@ -38,7 +40,10 @@ export default function ScheduleComparisonPage() {
         const res = await fetch('/api/attendance-records', { cache: 'no-store' });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || '직원 목록을 불러오지 못했습니다.');
-        if (active) { setEmployees(data.employees || []); setAuthorized(true); }
+        const sharedRes = await fetch('/api/admin/shared-schedule', { cache: 'no-store' });
+        const shared = await sharedRes.json();
+        if (!sharedRes.ok) throw new Error(shared.error || '공유 스케줄표를 불러오지 못했습니다.');
+        if (active) { setEmployees(data.employees || []); setEntries(shared.data?.entries || []); setFileName(shared.data?.file_name || ''); setUpdatedAt(shared.data?.updated_at || ''); setAuthorized(true); }
       } catch (err) { if (active) setError(err.message || '직원 목록을 불러오지 못했습니다.'); }
     })();
     return () => { active = false; };
@@ -46,7 +51,7 @@ export default function ScheduleComparisonPage() {
 
   const readFile = async event => {
     const file = event.target.files?.[0];
-    setEntries([]); setEntryId(''); setEmployeeId(''); setIdentityConfirmed(false); setLogs(null); setError(''); setFileName('');
+    setPending(null); setError('');
     if (!file) return;
     if (!/\.(xlsx|xlsm)$/i.test(file.name) || file.size > 10 * 1024 * 1024) { setError('10MB 이하의 .xlsx 또는 .xlsm 파일을 선택해 주세요.'); return; }
     try {
@@ -55,8 +60,22 @@ export default function ScheduleComparisonPage() {
       const book = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false });
       const found = readScheduleWorkbook(book);
       if (!found.length) throw new Error('일별 시트와 날짜·이름을 찾지 못했습니다. 사업관리 스케줄표 형식을 확인해 주세요.');
-      setEntries(found); setFileName(file.name);
+      setPending({ fileName: file.name, entries: found });
     } catch (err) { setError(err.message || '파일을 읽지 못했습니다.'); }
+    finally { event.target.value = ''; }
+  };
+
+  const saveFile = async () => {
+    if (!pending) return;
+    setBusy(true); setError('');
+    try {
+      const response = await fetch('/api/admin/shared-schedule', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pending) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || '저장하지 못했습니다.');
+      setEntries(result.data.entries); setFileName(result.data.file_name); setUpdatedAt(result.data.updated_at); setPending(null);
+      setEntryId(''); setEmployeeId(''); setIdentityConfirmed(false); setLogs(null);
+    } catch (err) { setError(err.message || '저장하지 못했습니다. 기존 자료는 유지됩니다.'); }
+    finally { setBusy(false); }
   };
 
   const selectEntry = id => {
@@ -113,7 +132,7 @@ export default function ScheduleComparisonPage() {
   return <EmployeeAdminShell title="사업관리 근태 대조" subtitle="부서 스케줄표와 출입기록을 날짜별로 비교합니다." activeHref="/admin/schedule-comparison">
     <section className="card sc-controls">
       <div className="sc-fields">
-        <label>사업관리 스케줄표<input type="file" accept=".xlsx,.xlsm" disabled={busy} onChange={readFile} /></label>
+        <label>새 스케줄표 선택<input type="file" accept=".xlsx,.xlsm" disabled={busy} onChange={readFile} /></label>
         <label>스케줄표 직원<select value={entryId} disabled={busy} onChange={event => selectEntry(event.target.value)}><option value="">직원을 선택하세요</option>{entries.map(item => <option key={item.id} value={item.id}>{item.sheet} · {item.project} · {item.name}</option>)}</select></label>
         <label>시스템 직원<select value={employeeId} disabled={busy} onChange={event => { setEmployeeId(event.target.value); setIdentityConfirmed(false); setLogs(null); }}><option value="">직원을 선택하세요</option>{employees.map(item => <option key={item.emp_no} value={item.emp_no}>{item.name} · {item.dept} · {item.emp_no}</option>)}</select></label>
         <label>시작일<input type="date" value={from} disabled={busy} onChange={event => { setFrom(event.target.value); setLogs(null); }} /></label>
@@ -121,7 +140,9 @@ export default function ScheduleComparisonPage() {
       </div>
       {entry && employee && <p className="sc-confirm">대조 대상: 스케줄표 <strong>{entry.name} ({entry.sheet})</strong> ↔ 시스템 <strong>{employee.name} ({employee.dept}, {employee.emp_no})</strong>. 같은 사람인지 확인해 주세요.</p>}
       {nameMismatch && <label className="sc-identity"><input type="checkbox" checked={identityConfirmed} disabled={busy} onChange={event => setIdentityConfirmed(event.target.checked)} /> 이름이 다르지만 같은 직원임을 확인했습니다.</label>}
-      <div className="sc-actions"><button type="button" className="btn primary" disabled={busy || !entry || !employee || (nameMismatch && !identityConfirmed)} onClick={search}>{busy ? '조회 중…' : '대조하기'}</button>{rows.length > 0 && <button type="button" className="btn secondary" onClick={download}>엑셀 다운로드</button>}<span>{fileName && `${fileName} · 파일은 이 브라우저에서만 읽습니다.`}</span></div>
+      <p>{fileName ? `공유 중: ${fileName} · 등록 ${new Date(updatedAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}` : '등록된 스케줄표가 없습니다. 파일을 선택해 공유해 주세요.'}</p>
+      {pending && <div className="sc-confirm"><p>{pending.fileName} · {pending.entries.length}명. 공유하면 기존 자료가 새 자료로 교체됩니다.</p><button type="button" className="btn secondary" disabled={busy} onClick={saveFile}>스케줄표 공유하기</button> <button type="button" className="btn secondary" disabled={busy} onClick={() => setPending(null)}>취소</button></div>}
+      <div className="sc-actions"><button type="button" className="btn primary" disabled={busy || !entry || !employee || (nameMismatch && !identityConfirmed)} onClick={search}>{busy ? '처리 중…' : '대조하기'}</button>{rows.length > 0 && <button type="button" className="btn secondary" onClick={download}>엑셀 다운로드</button>}</div>
       {error && <p role="alert" className="sc-error">{error}</p>}
     </section>
     <section className="sc-guide" aria-label="대조 기준">
@@ -136,4 +157,5 @@ export default function ScheduleComparisonPage() {
     </section>
   </EmployeeAdminShell>;
 }
+
 
