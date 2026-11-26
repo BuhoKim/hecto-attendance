@@ -34,6 +34,7 @@ const LEADER_ITEMS = [
 const OVERTIME_ITEM = { href: '/?tab=OVERTIME', label: '초과근무 관리', icon: Clock, iconStyle: { color: 'var(--amber)' }, category: '부서' };
 
 const ADMIN_ITEMS = [
+  { href: '/admin/schedule-comparison', label: '사업관리 근태 대조', icon: CalendarDays, iconStyle: { color: 'var(--amber)' }, activeHref: '/admin/schedule-comparison', category: '관리자' },
   { href: '/?tab=ATTENDANCE_EXPORT', label: '근태기록 저장', icon: Download, iconStyle: { color: 'var(--green)' }, category: '관리자' },
   { href: '/admin/taxi-audit', label: '택시 소명관리', icon: CarTaxiFront, iconStyle: { color: 'var(--pink)' }, activeHref: '/admin/taxi-audit', category: '관리자' },
   { href: '/admin/employees', label: '직원 관리', icon: Users, iconStyle: { color: 'var(--indigo)' }, activeHref: '/admin/employees', category: '관리자' },
@@ -90,3 +91,4 @@ export const sidebarActionIcons = {
 };
 
 export const sidebarCategories = ['일반 팀원', '팀장', '관리자'];
+

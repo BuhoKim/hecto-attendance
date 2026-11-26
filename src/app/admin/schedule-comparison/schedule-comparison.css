@@ -1,0 +1,32 @@
+.sc-controls { padding: 20px; }
+.sc-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
+.sc-fields label { display: flex; flex-direction: column; gap: 7px; color: var(--text-1); font-size: 13px; font-weight: 700; min-width: 0; }
+.sc-fields input, .sc-fields select { min-height: 42px; min-width: 0; width: 100%; color: var(--text-1); background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px; font: inherit; }
+.sc-fields input[type=file] { font-size: 12px; }
+.sc-fields input:focus-visible, .sc-fields select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.sc-confirm { margin: 16px 0 0; font-size: 13px; color: var(--text-1); }
+.sc-identity { display: flex; gap: 8px; align-items: center; margin-top: 12px; color: var(--text-1); font-size: 13px; }
+.sc-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 16px; }
+.sc-actions button { min-height: 42px; }
+.sc-actions span { color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
+.sc-error { color: var(--red); margin: 12px 0 0; }
+.sc-guide { margin: 16px 0; padding: 14px 18px; border-left: 3px solid var(--blue); color: var(--text-2); background: var(--surface-2); border-radius: 8px; font-size: 13px; line-height: 1.6; }
+.sc-guide p { margin: 0; }
+.sc-guide p + p { margin-top: 5px; }
+.sc-guide strong { color: var(--text-1); }
+.sc-results { overflow: hidden; }
+.sc-result-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 16px 20px; }
+.sc-result-head h2 { margin: 0; font-size: 17px; }
+.sc-result-head span { color: var(--text-2); font-size: 13px; }
+.sc-table-wrap { overflow-x: auto; }
+.sc-table { border-collapse: collapse; width: 100%; min-width: 850px; font-size: 13px; }
+.sc-table td, .sc-table th { white-space: nowrap; padding: 10px 12px; }
+.sc-table tr.sc-short { background: #fbe5e5; color: #451c1c; }
+.sc-table tr.sc-late { background: #fff3ce; color: #42330e; }
+.sc-table tr.sc-extra { background: #e4f2e7; color: #173b22; }
+.sc-table tr.sc-short td { color: #451c1c; }
+.sc-table tr.sc-late td { color: #42330e; }
+.sc-table tr.sc-extra td { color: #173b22; }
+.sc-table .sc-bold { font-weight: 800; }
+.sc-empty { padding: 20px; color: var(--text-2); }
+
