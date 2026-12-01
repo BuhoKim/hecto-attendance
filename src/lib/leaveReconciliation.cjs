@@ -22,10 +22,16 @@ async function readAll(query) {
   }
 }
 
-async function reconcileHrLeaves({ conn, supabase, companyCode, empNo = null, now = new Date(), fullHistory = false }) {
+async function reconcileHrLeaves({ conn, supabase, companyCode, empNo = null, now = new Date(), fullHistory = false,
+  dateWindow = null, dryRun = false }) {
   if (!companyCode) throw new Error('휴가 대조 회사코드 없음');
   // Only an explicit historical backfill opts out of the normal daily window.
-  const window = fullHistory ? null : getLeaveReconciliationWindow(now);
+  if (fullHistory && dateWindow) throw new Error('전체 이력과 지정 기간은 동시에 사용할 수 없음');
+  const window = dateWindow || (fullHistory ? null : getLeaveReconciliationWindow(now));
+  if (window && (!/^\d{8}$/.test(String(window.from)) || !/^\d{8}$/.test(String(window.to))
+    || String(window.from) > String(window.to))) {
+    throw new Error('휴가 대조 기간 형식 오류');
+  }
   const [roster] = await conn.execute(
     'SELECT I_EMPLOY_NO AS emp_no FROM hr_employee WHERE I_COMPANY = ?' + (empNo ? ' AND I_EMPLOY_NO = ?' : ''),
     empNo ? [companyCode, empNo] : [companyCode],
@@ -40,6 +46,7 @@ async function reconcileHrLeaves({ conn, supabase, companyCode, empNo = null, no
     LEFT JOIN hr_employee e ON e.I_COMPANY = y.I_COMPANY AND e.I_EMPLOY_NO = y.I_EMPLOY_NO
     LEFT JOIN hr_department d ON d.I_COMPANY = e.I_COMPANY AND d.I_DEPT = e.I_DEPT
     WHERE y.I_COMPANY = ? AND y.I_STATUS = '40'
+      AND COALESCE(TRIM(y.I_STATUS2), '') <> '40'
     ${window ? 'AND y.D_END_DATE >= ? AND y.D_START_DATE <= ?' : ''}
     ${empNo ? 'AND y.I_EMPLOY_NO = ?' : ''}
   `, [companyCode, ...(window ? [window.from, window.to] : []), ...(empNo ? [empNo] : [])]);
@@ -91,22 +98,24 @@ async function reconcileHrLeaves({ conn, supabase, companyCode, empNo = null, no
   });
   const revoked = existing.filter((row) => text(row.status) === '40' && !sourceMap.has(key(row)));
   // Only after every source/target read and validation has succeeded may writes start.
-  for (let start = 0; start < changed.length; start += 200) {
-    const { error } = await supabase.from('sa_leaves').upsert(
-      changed.slice(start, start + 200).map(({ dept, ...row }) => row),
-      { onConflict: 'emp_no,start_date,leave_code' },
-    );
-    if (error) throw new Error(`휴가 갱신 실패: ${error.message}`);
-  }
-  for (let start = 0; start < revoked.length; start += 200) {
-    const { error } = await supabase.from('sa_leaves').update({ status: 'CANCELLED', synced_at: stamp })
-      .in('id', revoked.slice(start, start + 200).map((row) => row.id)).eq('status', '40');
-    if (error) throw new Error(`휴가 취소 반영 실패: ${error.message}`);
+  if (!dryRun) {
+    for (let start = 0; start < changed.length; start += 200) {
+      const { error } = await supabase.from('sa_leaves').upsert(
+        changed.slice(start, start + 200).map(({ dept, ...row }) => row),
+        { onConflict: 'emp_no,start_date,leave_code' },
+      );
+      if (error) throw new Error(`휴가 갱신 실패: ${error.message}`);
+    }
+    for (let start = 0; start < revoked.length; start += 200) {
+      const { error } = await supabase.from('sa_leaves').update({ status: 'CANCELLED', synced_at: stamp })
+        .in('id', revoked.slice(start, start + 200).map((row) => row.id)).eq('status', '40');
+      if (error) throw new Error(`휴가 취소 반영 실패: ${error.message}`);
+    }
   }
   // Include prior cancellations too, so failed external cleanup is retried next cycle.
   const cancelled = existing.filter((row) => !sourceMap.has(key(row)))
     .map((row) => ({ ...row, status: 'CANCELLED' }));
-  const result = { approved, cancelled, window, total: approved.length,
+  const result = { approved, cancelled, changedRows: changed, revokedRows: revoked, window, dryRun, total: approved.length,
     changed: changed.length, revoked: revoked.length, unchanged: approved.length - changed.length };
   return result;
 }
