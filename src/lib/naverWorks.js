@@ -166,6 +166,7 @@ const LEAVE_CODE_LABELS = {
   '27': '2시간 휴가 [16-18]',
   '28': '2시간 휴가 [17-19]',
   '51': '공가 [오전]',
+  '52': '공가 [오후]',
   '60': '연차',
   '61': '오전 반차',
   '62': '오후 반차',
@@ -207,14 +208,14 @@ export function calculateLeaveTimeWindow(leave) {
       ? `${startDateStr}T15:00:00+09:00`
       : `${startDateStr}T12:00:00+09:00`;
     statusMessage = code === '51' ? '공가 [오전]' : '오전 반차';
-  } else if (code === '17' || code === '62' || rawName.includes('오후') || rawName.includes('4시간휴가 [오후]')) {
+  } else if (code === '52' || code === '17' || code === '62' || rawName.includes('오후') || rawName.includes('4시간휴가 [오후]')) {
     startTime = isSpecialTeam
       ? `${startDateStr}T15:00:00+09:00`
       : `${startDateStr}T13:00:00+09:00`;
     endTime = isSpecialTeam
       ? `${startDateStr}T19:00:00+09:00`
       : `${startDateStr}T17:00:00+09:00`;
-    statusMessage = '오후 반차';
+    statusMessage = code === '52' ? '공가 [오후]' : '오후 반차';
   } else if (TWO_HOUR_LEAVE_TIMES[code]) {
     const info = TWO_HOUR_LEAVE_TIMES[code];
     startTime = `${startDateStr}T${info.start}+09:00`;

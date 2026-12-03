@@ -33,6 +33,7 @@ export async function syncCalendarLeaveSources({ calendarId, dept, sourceDepts, 
   const from = new Date(`${earliest}T00:00:00+09:00`);
   const until = new Date(`${untilDay}T23:59:59+09:00`);
   const desired = new Map();
+  const code52RenameCandidates = [];
   for (const leave of leaves) {
     const emp = empMap.get(String(leave.emp_no).trim());
     if (!emp) continue;
@@ -42,7 +43,12 @@ export async function syncCalendarLeaveSources({ calendarId, dept, sourceDepts, 
       payload.eventComponents[0].summary = `${leave.emp_name || emp.name} · ${label}`;
       payload.eventComponents[0].description = payload.eventComponents[0].description.replace(/^휴가종류: .*$/m, `휴가종류: ${label}`);
     }
-    desired.set(getManagedEventKey(payload.eventComponents[0]), payload);
+    const key = getManagedEventKey(payload.eventComponents[0]);
+    desired.set(key, payload);
+    if (String(leave.leave_code || '').trim() === '52') {
+      const start = formatCalendarDate(leave.start_date || leave.startDate);
+      code52RenameCandidates.push({ oldKey: `${leave.emp_name || emp.name} · 연차|${start}`, newKey: key });
+    }
   }
 
   const baseUrl = `https://www.worksapis.com/v1.0/users/${encodeURIComponent(serviceAccount)}/calendars/${encodeURIComponent(calendarId)}/events`;
@@ -63,6 +69,16 @@ export async function syncCalendarLeaveSources({ calendarId, dept, sourceDepts, 
       const component = components[0];
       const key = getManagedEventKey(component);
       if (key && component.eventId) existing.set(component.eventId, { key, component });
+    }
+  }
+  // Older code-52 events were generated as annual leave. Re-key only when no
+  // actual annual leave for that employee/date is currently desired, so the
+  // existing event can be renamed in place instead of delete-and-recreate.
+  for (const { oldKey, newKey } of code52RenameCandidates) {
+    if (!newKey || desired.has(oldKey)) continue;
+    for (const [eventId, entry] of existing) {
+      if (entry.key !== oldKey || !/^휴가종류: 연차$/m.test(entry.component.description || '')) continue;
+      existing.set(eventId, { ...entry, key: newKey });
     }
   }
   const result = { success: true, totalLeaves: leaves.length, created: 0, updated: 0, deleted: 0, skipped: 0, failed: 0 };
