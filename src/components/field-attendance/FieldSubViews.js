@@ -24,6 +24,16 @@ import {
   sortedRounds,
 } from '@/lib/fieldAttendanceEngine';
 
+/** Render a compact role/type badge when the member has a non-regular label (e.g. 팀장, 프리랜서). */
+function renderEmpTypeBadge(empType) {
+  if (!empType || empType === '정규직') return null;
+  return (
+    <span className={`fa-badge ${empType === '프리랜서' ? 'purple' : 'gray'}`} style={{ fontSize: 10, padding: '1px 5px' }}>
+      {empType}
+    </span>
+  );
+}
+
 export function LeadExpiryBanner({
   db,
   expList,
@@ -1076,9 +1086,7 @@ export function TeamAttendanceView({
                           <tr key={emp.id}>
                             <th className="nm">
                               <b>{emp.name}</b>{' '}
-                              <span className={`fa-badge ${emp.empType === '프리랜서' ? 'purple' : 'gray'}`} style={{ fontSize: 10, padding: '1px 5px' }}>
-                                {emp.empType}
-                              </span>
+                              {renderEmpTypeBadge(emp.empType)}
                               {emp.leaveDate && (
                                 <span className="fa-badge red" style={{ fontSize: 10, padding: '1px 5px', marginLeft: 3 }}>
                                   퇴사보존
@@ -1217,9 +1225,7 @@ export function TeamAttendanceView({
                           <tr key={emp.id}>
                             <th className="nm">
                               <b>{emp.name}</b>{' '}
-                              <span className={`fa-badge ${emp.empType === '프리랜서' ? 'purple' : 'gray'}`} style={{ fontSize: 10, padding: '1px 5px' }}>
-                                {emp.empType}
-                              </span>
+                              {renderEmpTypeBadge(emp.empType)}
                               {emp.leaveDate && (
                                 <span className="fa-badge red" style={{ fontSize: 10, padding: '1px 5px', marginLeft: 3 }}>
                                   퇴사보존
@@ -1624,7 +1630,6 @@ export function OvertimeView({
               <tr>
                 <th>이름</th>
                 <th>팀 · 프로젝트</th>
-                <th>구분</th>
                 <th>현재 차수</th>
                 <th>정산 기간</th>
                 <th>다음 차수 (예약)</th>
@@ -1637,7 +1642,7 @@ export function OvertimeView({
             <tbody>
               {list.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="fa-mute">
+                  <td colSpan={isLead ? 9 : 8} className="fa-mute">
                     대상 인원이 없습니다.
                   </td>
                 </tr>
@@ -1654,7 +1659,7 @@ export function OvertimeView({
                   return (
                     <tr key={m.id}>
                       <td className="m-head" data-label="이름">
-                        <b>{m.name}</b>
+                        <b>{m.name}</b> {renderEmpTypeBadge(m.empType)}
                       </td>
                       <td data-label="팀 · 프로젝트">
                         {seg?.teamId || m.dept}
@@ -1666,9 +1671,6 @@ export function OvertimeView({
                             </span>
                           </>
                         )}
-                      </td>
-                      <td data-label="구분">
-                        <span className={`fa-badge ${m.empType === '프리랜서' ? 'purple' : 'gray'}`}>{m.empType}</span>
                       </td>
                       <td data-label="현재 차수">
                         <b>{r.no}차</b> <small className="fa-mute">{roundMonthsLabel(r)}</small>
@@ -1862,10 +1864,7 @@ export function AdminManageView({
                                 <input type="checkbox" checked={selIds.includes(m.id)} onChange={(e) => onTogglePick(m.id, e.target.checked)} />
                               )}
                               <div style={{ flex: 1 }}>
-                                <b>{m.name}</b>{' '}
-                                <span className={`fa-badge ${m.empType === '프리랜서' ? 'purple' : 'gray'}`} style={{ fontSize: 10, padding: '1px 5px' }}>
-                                  {m.empType}
-                                </span>
+                                <b>{m.name}</b> {renderEmpTypeBadge(m.empType)}
                                 {m.leaveDate && <div className="fa-small fa-mute">종료 {m.leaveDate}</div>}
                               </div>
                               {c.id && (
@@ -1899,7 +1898,6 @@ export function AdminManageView({
                 <tr>
                   <th>이름</th>
                   <th>사번</th>
-                  <th>구분</th>
                   <th>현재 팀 · 프로젝트</th>
                   <th>기본 근무시간</th>
                   <th>재직상태</th>
@@ -1912,13 +1910,10 @@ export function AdminManageView({
                   return (
                     <tr key={m.id}>
                       <td className="m-head" data-label="이름">
-                        <b>{m.name}</b>
+                        <b>{m.name}</b> {renderEmpTypeBadge(m.empType)}
                       </td>
                       <td className="fa-num fa-mute" data-label="사번">
                         {m.id}
-                      </td>
-                      <td data-label="구분">
-                        <span className={`fa-badge ${m.empType === '프리랜서' ? 'purple' : 'gray'}`}>{m.empType}</span>
                       </td>
                       <td data-label="팀 · 프로젝트">
                         {s?.teamId || m.dept} ·{' '}

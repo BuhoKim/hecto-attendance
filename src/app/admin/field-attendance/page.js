@@ -857,7 +857,7 @@ export default function FieldAttendanceAdminPage() {
                 <option value="__admin__">{sessionUser?.name || '관리자'} (관리자 전체 뷰)</option>
                 {(db.members || []).map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.name} ({m.dept} · {m.empType})
+                    {m.name} ({m.dept}{m.empType && m.empType !== '정규직' ? ` · ${m.empType}` : ''})
                   </option>
                 ))}
               </select>
