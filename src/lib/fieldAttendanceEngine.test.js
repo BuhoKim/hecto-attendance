@@ -1,0 +1,125 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  addDays,
+  addMonths,
+  calcDayForMember,
+  curRound,
+  expiringForLead,
+  nextRound,
+  roundStatsForMember,
+} from './fieldAttendanceEngine.js';
+
+const baseDb = () => ({
+  baseHolidays: { '2026-12-25': '성탄절' },
+  customHolidays: {},
+  periodSchedules: [
+    {
+      id: 'ps1',
+      targetType: 'member',
+      targetId: '20250115',
+      start: '2026-12-01',
+      end: '2026-12-31',
+      inTime: '09:00',
+      outTime: '18:00',
+      weekdaysOnly: true,
+      reason: '고객사 상주',
+    },
+  ],
+  dayOverrides: {
+    '20240101': {
+      '2026-12-16': { inTime: '11:00', outTime: '20:00', reason: '야간 점검' },
+    },
+  },
+  gwLeaves: {
+    '20240101': {
+      '2026-12-07': [{ code: '16', label: '오전반차', hours: 4, slot: 'am' }],
+    },
+  },
+  caps: {
+    '20240101': {
+      '2026-12-01': { inTime: '09:54', outTime: '21:42' },
+      '2026-12-10': { inTime: '09:52', outTime: null },
+      '2026-12-11': { inTime: '09:59', outTime: '17:04' },
+    },
+  },
+  adjRequests: [
+    { id: 'ar1', empId: '20240101', date: '2026-12-11', slot: 'pm', hours: 2.0, reason: '병원', status: 'approved' },
+    { id: 'ar2', empId: '20240101', date: '2026-12-21', slot: 'pm', hours: 1.5, reason: '개인', status: 'cancel_pending', cancelReason: '복귀' },
+  ],
+  appeals: [],
+  memos: { '20240101': { '2026-12-01': '보고서' } },
+  rounds: {
+    '20240101': [{ no: 1, start: '2026-10-01', end: '2026-12-31', auto: false }],
+    '20210008': [
+      { no: 1, start: '2026-10-01', end: '2026-12-31', auto: false },
+      { no: 2, start: '2027-01-01', end: '2027-03-31', auto: false },
+    ],
+  },
+  members: [
+    {
+      id: '20240101',
+      name: '전민규',
+      role: 'member',
+      dept: '사업관리 2팀',
+      joinDate: '2026-04-01',
+      leaveDate: null,
+      baseScheduleStart: '10:00',
+      baseScheduleEnd: '19:00',
+      assign: [{ teamId: '사업관리 2팀', projectId: 'p1', from: '2026-04-01', to: null }],
+    },
+    {
+      id: '20210008',
+      name: '박재원',
+      role: 'lead',
+      dept: '사업관리 2팀',
+      joinDate: '2024-01-01',
+      leaveDate: null,
+      baseScheduleStart: '10:00',
+      baseScheduleEnd: '19:00',
+      assign: [{ teamId: '사업관리 2팀', projectId: 'p1', from: '2026-01-01', to: null }],
+    },
+  ],
+  settings: { otBreakRule: 'none', approvalMode: 'leader', warnDays: 20, hiHours: 20, defaultRoundMonths: 3 },
+});
+
+test('addMonths clamps end-of-month correctly and supports 6-month limit calculation', () => {
+  assert.equal(addDays(addMonths('2026-10-01', 3), -1), '2026-12-31');
+  assert.equal(addDays(addMonths('2026-10-01', 6), -1), '2027-03-31');
+});
+
+test('calcDayForMember computes overtime, approved deduction, missing checkout, and noteLines', () => {
+  const db = baseDb();
+  const member = db.members[0];
+  const today = '2026-12-14';
+
+  const dec01 = calcDayForMember(db, member, '2026-12-01', today);
+  assert.equal(dec01.ot, 2.5);
+  assert.equal(dec01.rec, 10.5);
+  assert.ok(dec01.noteLines.includes('[메모] 보고서'));
+
+  const dec10 = calcDayForMember(db, member, '2026-12-10', today);
+  assert.equal(dec10.missingOut, true);
+
+  const dec11 = calcDayForMember(db, member, '2026-12-11', today);
+  assert.equal(dec11.approvedAdj, 2.0);
+  assert.equal(dec11.shortfall, 0);
+
+  const r = curRound(db.rounds, '20240101', today);
+  const st = roundStatsForMember(db, member, r, today);
+  // +2.5h on 12/01 minus 2.0h on 12/11 minus 1.5h (cancel_pending still counts as approved until cancelled)
+  assert.equal(st.ot, 2.5);
+  assert.equal(st.used, 3.5);
+  assert.equal(st.bal, -1);
+  assert.equal(st.missing, 1);
+});
+
+test('expiringForLead identifies unreserved expiring team members', () => {
+  const db = baseDb();
+  const lead = db.members[1];
+  const exp = expiringForLead(db, lead, '2026-12-14');
+  assert.equal(exp.length, 2);
+  assert.equal(exp[0].m.id, '20240101');
+  assert.equal(exp[0].nxt, null);
+  assert.ok(nextRound(db.rounds, '20210008', '2026-12-14'));
+});

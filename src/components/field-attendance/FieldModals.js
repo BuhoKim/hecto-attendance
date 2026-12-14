@@ -1,0 +1,1386 @@
+'use client';
+
+import React, { useState } from 'react';
+import {
+  WEEKDAY_LABELS,
+  addDays,
+  addMonths,
+  curRound,
+  diffDays,
+  dow,
+  fh,
+  getDayKind,
+  getHolidayNameFromMaps,
+  nextRound,
+  pad2,
+  roundMonthsLabel,
+  roundStatsForMember,
+  roundStatus,
+  segAt,
+  sortedRounds,
+  toMin,
+  calcDayForMember,
+} from '@/lib/fieldAttendanceEngine';
+
+function ModalWrap({ wide = false, onClose, children }) {
+  return (
+    <div
+      className="fa-modal-wrap"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className={`fa-modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export function DayDetailModal({
+  db,
+  actor,
+  member,
+  date,
+  today,
+  onClose,
+  onSaveOverride,
+  onDeleteOverride,
+  onSubmitAppeal,
+  onSubmitAdj,
+  onApproveAdj,
+  onRejectAdj,
+  onWithdrawAdj,
+  onOpenCancelAdj,
+  onApproveCancelAdj,
+  onKeepCancelAdj,
+  onSaveMemo,
+}) {
+  const c = calcDayForMember(db, member, date, today);
+  const r = curRound(db.rounds, member.id, today);
+  const rs = r ? roundStatsForMember(db, member, r, today) : { bal: 0 };
+  const canEdit = actor.id === member.id || actor.role === 'lead' || actor.role === 'admin';
+  const isLead = actor.role === 'lead' || actor.role === 'admin';
+  const empSeg = segAt(member, date);
+  const td = empSeg ? (db.teamDays?.[empSeg.teamId] || {})[date] : null;
+  const existingOverride = (db.dayOverrides?.[member.id] || {})[date];
+
+  const [ovIn, setOvIn] = useState(c.sch ? c.sch.inTime : '10:00');
+  const [ovOut, setOvOut] = useState(c.sch ? c.sch.outTime : '19:00');
+  const [ovReason, setOvReason] = useState(existingOverride?.reason || '');
+
+  const [apIn, setApIn] = useState(c.appeal?.inTime || c.caps?.inTime || '10:00');
+  const [apOut, setApOut] = useState(c.appeal?.outTime || '19:00');
+  const [apEv, setApEv] = useState(c.appeal?.evidence || '팀장 확인');
+  const [apReason, setApReason] = useState(c.appeal?.reason || '');
+
+  const [adjSlot, setAdjSlot] = useState('pm');
+  const [selH, setSelH] = useState(c.shortfall > 0 ? c.shortfall : 1.0);
+  const [adjReason, setAdjReason] = useState('');
+
+  const [memoText, setMemoText] = useState(c.memo || '');
+  const [busy, setBusy] = useState(false);
+
+  const holidayTitle = getHolidayNameFromMaps(date, db.baseHolidays, db.customHolidays);
+  const minToStr = (min) => `${pad2(Math.floor(min / 60) % 24)}:${pad2(min % 60)}`;
+  const amCov =
+    c.leaves.filter((l) => l.slot === 'am').reduce((s, l) => s + l.hours, 0) +
+    c.adjs.filter((a) => a.slot === 'am').reduce((s, a) => s + a.hours, 0);
+  const pmCov =
+    c.leaves.filter((l) => l.slot === 'pm').reduce((s, l) => s + l.hours, 0) +
+    c.adjs.filter((a) => a.slot === 'pm').reduce((s, a) => s + a.hours, 0);
+
+  let expIn = c.sch ? toMin(c.sch.inTime) + amCov * 60 : null;
+  let expOut = c.sch ? toMin(c.sch.outTime) - pmCov * 60 : null;
+  if (expIn != null && expOut != null && expOut <= expIn) expOut += 1440;
+  const inM = c.effIn ? toMin(c.effIn) : null;
+  let outM = c.effOut ? toMin(c.effOut) : null;
+  if (inM != null && outM != null && outM <= inM) outM += 1440;
+
+  const isLate = c.kind === 'work' && c.leaveH < 8 && expIn != null && inM != null && inM > expIn + 10;
+  const inTone = !c.effIn ? 'mute' : isLate ? 'amber' : 'blue';
+  const inBadge = !c.effIn
+    ? { cls: 'gray', label: '미기록' }
+    : isLate
+      ? { cls: 'amber', label: `지각 +${inM - expIn}분` }
+      : { cls: 'blue', label: '정상 출근' };
+  const inSub =
+    expIn != null && c.leaveH < 8
+      ? `기준 ${minToStr(expIn)}${amCov ? ` (오전 ${fh(amCov)}h 반영)` : ''}`
+      : c.kind === 'work'
+        ? '휴가일'
+        : '휴일 출입';
+
+  const isEarly = c.kind === 'work' && c.leaveH < 8 && expOut != null && outM != null && outM < expOut - 10 && c.shortfall > 0;
+  const outTone = c.missingOut ? 'red' : !c.effOut ? 'mute' : c.ot > 0 ? 'amber' : isEarly ? 'red' : 'green';
+  const outBadge = c.missingOut
+    ? { cls: 'red', label: '미태그 · 소명 필요' }
+    : !c.effOut
+      ? { cls: 'gray', label: date === today ? '근무 중' : '미기록' }
+      : c.ot > 0
+        ? { cls: 'amber', label: `초과 +${fh(c.ot)}h` }
+        : isEarly
+          ? { cls: 'red', label: `조기 · ${fh(c.shortfall)}h 부족` }
+          : { cls: 'green', label: '정상 퇴근' };
+  const outSub =
+    expOut != null && c.leaveH < 8
+      ? `기준 ${minToStr(expOut)}${pmCov ? ` (오후 ${fh(pmCov)}h 반영)` : ''}`
+      : c.ot > 0
+        ? '휴일 초과 적립'
+        : '휴일 출입';
+
+  const afterBal = rs.bal - selH;
+
+  const runBusy = async (fn) => {
+    setBusy(true);
+    try {
+      await fn();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <ModalWrap wide onClose={onClose}>
+      <h3>
+        {date} ({WEEKDAY_LABELS[dow(date)]}) <span className="fa-mute">· {member.name}</span>
+      </h3>
+      <p className="fa-small fa-subt">
+        {c.kind === 'work' ? '근무일' : c.kind === 'holiday' ? `공휴일(${holidayTitle})` : '주말'} · 현재 차수 잔여{' '}
+        <b>{fh(rs.bal)}시간</b>
+      </p>
+
+      {td && (td.sch || td.note) && (
+        <div className="fa-amber-banner" style={{ marginTop: 8, padding: '7px 11px', fontSize: 12.5 }}>
+          <span>
+            <b>팀 일정:</b> {td.sch || '-'}
+            {td.note ? <span className="fa-mute"> · {td.note}</span> : null}
+          </span>
+        </div>
+      )}
+
+      <div className="fa-modal-box">
+        <h4>
+          <span>1. 적용 근무시간 ({c.sch ? c.sch.source : '휴무'})</span>
+          <span className="fa-badge purple">{c.sch ? `${c.sch.inTime}~${c.sch.outTime}` : '0시간'}</span>
+        </h4>
+        {canEdit && c.kind === 'work' && (
+          <div className="fa-field-row">
+            <label className="fa-label">
+              이 날만(1~2일 단기) 출근
+              <input type="time" className="fa-input" value={ovIn} onChange={(e) => setOvIn(e.target.value)} />
+            </label>
+            <label className="fa-label">
+              퇴근
+              <input type="time" className="fa-input" value={ovOut} onChange={(e) => setOvOut(e.target.value)} />
+            </label>
+            <label className="fa-label" style={{ flex: 1 }}>
+              사유
+              <input
+                className="fa-input"
+                placeholder="예: 고객사 점검"
+                value={ovReason}
+                onChange={(e) => setOvReason(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="fa-btn primary sm"
+              disabled={busy}
+              onClick={() => runBusy(() => onSaveOverride(member, date, ovIn, ovOut, ovReason))}
+            >
+              저장
+            </button>
+            {existingOverride && !existingOverride.removed && (
+              <button
+                type="button"
+                className="fa-btn sm"
+                disabled={busy}
+                onClick={() => runBusy(() => onDeleteOverride(member, date))}
+              >
+                해제
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="fa-modal-box">
+        <h4>
+          <span>2. 캡스(안면인식) 출입기록</span>
+          <span
+            className={`fa-badge ${
+              c.appeal?.status === 'approved' ? 'green' : c.appeal?.status === 'pending' ? 'wait' : 'gray'
+            }`}
+          >
+            {c.appeal?.status === 'approved' ? '소명 보정 반영' : c.appeal?.status === 'pending' ? '소명 심사중' : '원본 자동연동'}
+          </span>
+        </h4>
+        <div className="fa-caps-grid">
+          <div className={`fa-caps-tile tone-${inTone}`}>
+            <div className="fa-caps-top">
+              <span className="fa-caps-label">출근 시각</span>
+              <span className={`fa-badge ${inBadge.cls}`}>{inBadge.label}</span>
+            </div>
+            <div className="fa-caps-time">{c.effIn || '기록 없음'}</div>
+            <div className="fa-caps-sub">{inSub}</div>
+          </div>
+          <div className={`fa-caps-tile tone-${outTone}`}>
+            <div className="fa-caps-top">
+              <span className="fa-caps-label">퇴근 시각</span>
+              <span className={`fa-badge ${outBadge.cls}`}>{outBadge.label}</span>
+            </div>
+            <div className="fa-caps-time">{c.effOut || (c.missingOut ? '미태그' : '기록 없음')}</div>
+            <div className="fa-caps-sub">{outSub}</div>
+          </div>
+        </div>
+
+        {canEdit && (c.missingOut || c.appeal) && (
+          <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed var(--border)' }}>
+            <b className="fa-small" style={{ color: 'var(--red)' }}>
+              수동 보정 소명 (Supabase 수동요청 DB 연동)
+            </b>
+            <div className="fa-field-row">
+              <label className="fa-label">
+                출근
+                <input type="time" className="fa-input" value={apIn} onChange={(e) => setApIn(e.target.value)} />
+              </label>
+              <label className="fa-label">
+                퇴근
+                <input type="time" className="fa-input" value={apOut} onChange={(e) => setApOut(e.target.value)} />
+              </label>
+              <label className="fa-label">
+                증빙
+                <select className="fa-select" value={apEv} onChange={(e) => setApEv(e.target.value)}>
+                  <option>팀장 확인</option>
+                  <option>윈도우 이벤트 로그</option>
+                  <option>기타 증빙</option>
+                </select>
+              </label>
+            </div>
+            <div className="fa-field-row">
+              <label className="fa-label" style={{ flex: 1 }}>
+                소명 사유
+                <input
+                  className="fa-input"
+                  placeholder="예: 외부 미팅 직퇴"
+                  value={apReason}
+                  onChange={(e) => setApReason(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="fa-btn amber sm"
+                disabled={busy}
+                onClick={() => runBusy(() => onSubmitAppeal(member, date, apIn, apOut, apEv, apReason))}
+              >
+                소명 제출
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="fa-modal-box">
+        <h4>
+          <span>3. 그룹웨어 휴가 내역</span>
+          <span className="fa-badge cyan">자동 연동 · 캘린더 동기화됨</span>
+        </h4>
+        {c.leaves.length ? (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {c.leaves.map((l, i) => (
+              <span key={i} className="fa-badge cyan">
+                {l.label} ({l.hours}h 인정)
+              </span>
+            ))}
+          </div>
+        ) : (
+          <span className="fa-small fa-mute">그룹웨어에 등록된 휴가가 없습니다.</span>
+        )}
+      </div>
+
+      {canEdit && c.kind === 'work' && c.leaveH < 8 && (
+        <div className="fa-modal-box">
+          <h4>
+            <span>4. 근무조정(사용) 수기 신청</span>
+            <span className="fa-small fa-mute">0.5h 단위 신청 · 승인 취소 시 정상근무 복귀</span>
+          </h4>
+          {c.adjs.length > 0 && (
+            <div className="fa-req-list">
+              {c.adjs.map((a) => (
+                <div key={a.id} className="fa-req-row">
+                  <div>
+                    <span className={`fa-badge ${a.status === 'approved' ? 'blue' : 'wait'}`}>
+                      {a.status === 'approved' ? '승인완료' : a.status === 'cancel_pending' ? '취소대기' : '승인대기'}
+                    </span>{' '}
+                    <b>-{fh(a.hours)}h</b> ({a.slot === 'am' ? '오전' : a.slot === 'pm' ? '오후' : '걸침'})
+                    <span style={{ marginLeft: 5 }}>{a.reason || '사유 없음'}</span>
+                    {a.status === 'cancel_pending' && (
+                      <div className="fa-small" style={{ color: 'var(--amber)', marginTop: 3 }}>
+                        취소 사유: {a.cancelReason || '정상근무 복귀'}
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                    {a.status === 'approved' && !a.fromOverride && (
+                      <button type="button" className="fa-btn sm amber" onClick={() => onOpenCancelAdj(a.id)}>
+                        취소 신청
+                      </button>
+                    )}
+                    {a.status === 'pending' && (
+                      <button
+                        type="button"
+                        className="fa-btn sm"
+                        disabled={busy}
+                        onClick={() => runBusy(() => onWithdrawAdj(a))}
+                      >
+                        신청 철회
+                      </button>
+                    )}
+                    {isLead && a.status === 'pending' && (
+                      <>
+                        <button
+                          type="button"
+                          className="fa-approve-btn"
+                          disabled={busy}
+                          onClick={() => runBusy(() => onApproveAdj(a))}
+                        >
+                          승인
+                        </button>
+                        <button
+                          type="button"
+                          className="fa-reject-btn"
+                          disabled={busy}
+                          onClick={() => runBusy(() => onRejectAdj(a))}
+                        >
+                          반려
+                        </button>
+                      </>
+                    )}
+                    {isLead && a.status === 'cancel_pending' && (
+                      <>
+                        <button
+                          type="button"
+                          className="fa-approve-btn"
+                          disabled={busy}
+                          onClick={() => runBusy(() => onApproveCancelAdj(a))}
+                        >
+                          취소 승인
+                        </button>
+                        <button
+                          type="button"
+                          className="fa-reject-btn"
+                          disabled={busy}
+                          onClick={() => runBusy(() => onKeepCancelAdj(a))}
+                        >
+                          유지
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {c.shortfall > 0 && (
+            <p className="fa-small" style={{ color: 'var(--red)', fontWeight: 700, marginBottom: 6 }}>
+              캡스 기준 약 {fh(c.shortfall)}시간 부족 감지{' '}
+              <button type="button" className="fa-btn sm" onClick={() => setSelH(c.shortfall)}>
+                부족분 {fh(c.shortfall)}h 채우기
+              </button>
+            </p>
+          )}
+
+          <div className="fa-field-row">
+            <label className="fa-label">
+              시간대
+              <select className="fa-select" value={adjSlot} onChange={(e) => setAdjSlot(e.target.value)}>
+                <option value="am">오전(늦게 출근)</option>
+                <option value="pm">오후(일찍 퇴근)</option>
+                <option value="all">오전·오후 걸침</option>
+              </select>
+            </label>
+          </div>
+          <div className="fa-step-btns">
+            {[0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 8].map((h) => (
+              <button key={h} type="button" className={h === selH ? 'on' : ''} onClick={() => setSelH(h)}>
+                {fh(h)}h
+              </button>
+            ))}
+          </div>
+          <p className="fa-small" style={{ margin: '4px 0' }}>
+            사용 후 예상 잔여:{' '}
+            <b style={{ color: afterBal < 0 ? 'var(--red)' : 'var(--blue)' }}>
+              {fh(rs.bal)}h → {fh(afterBal)}h
+            </b>
+            {afterBal < 0 ? ' (잔여 부족 마이너스 경고)' : ''}
+          </p>
+          <div className="fa-field-row">
+            <label className="fa-label" style={{ flex: 1 }}>
+              사용 사유
+              <input
+                className="fa-input"
+                placeholder="예: 개인 용무로 17시 퇴근"
+                value={adjReason}
+                onChange={(e) => setAdjReason(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="fa-btn primary"
+              disabled={busy}
+              onClick={() => runBusy(() => onSubmitAdj(member, date, adjSlot, selH, adjReason, rs.bal))}
+            >
+              {db.settings?.approvalMode === 'auto' ? '즉시 사용' : '조정 사용 요청'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="fa-modal-box">
+        <h4>
+          <span>5. 날짜 메모</span>
+          <span className="fa-small fa-mute">팀 근태 마우스오버 · 모아보기에 함께 표시</span>
+        </h4>
+        {canEdit ? (
+          <div className="fa-field-row">
+            <input
+              className="fa-input"
+              style={{ flex: 1 }}
+              placeholder="예: 고객사 미팅, 외근 특이사항 등 메모 입력"
+              value={memoText}
+              onChange={(e) => setMemoText(e.target.value)}
+            />
+            <button
+              type="button"
+              className="fa-btn primary sm"
+              disabled={busy}
+              onClick={() => runBusy(() => onSaveMemo(member, date, memoText.trim()))}
+            >
+              저장
+            </button>
+            {c.memo && (
+              <button
+                type="button"
+                className="fa-btn sm"
+                disabled={busy}
+                onClick={() => runBusy(() => onSaveMemo(member, date, ''))}
+              >
+                삭제
+              </button>
+            )}
+          </div>
+        ) : (
+          <span className={`fa-small ${c.memo ? '' : 'fa-mute'}`}>{c.memo || '등록된 메모가 없습니다.'}</span>
+        )}
+      </div>
+
+      <footer>
+        <span className="fa-sp" />
+        <button type="button" className="fa-btn" onClick={onClose}>
+          닫기
+        </button>
+      </footer>
+    </ModalWrap>
+  );
+}
+
+export function CancelAdjModal({ db, adj, member, today, onClose, onConfirmCancel }) {
+  const r = member ? curRound(db.rounds, member.id, today) : null;
+  const rs = r ? roundStatsForMember(db, member, r, today) : { bal: 0 };
+  const autoNow = db.settings?.approvalMode === 'auto';
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  return (
+    <ModalWrap onClose={onClose}>
+      <h3>승인된 근무조정 취소 신청</h3>
+      <p className="fa-small fa-subt">
+        취소 승인 시 해당 날은 정상 근무 기준으로 돌아가며, 차감된 <b>{fh(adj.hours)}시간</b>이 현재 차수 잔여로 복원됩니다.
+      </p>
+      <div className="fa-modal-box">
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <b>{member?.name}</b>
+          <span className="fa-nw">{adj.date}</span>
+          <span className="fa-badge blue">
+            -{fh(adj.hours)}h ({adj.slot === 'am' ? '오전' : adj.slot === 'pm' ? '오후' : '걸침'})
+          </span>
+        </div>
+        <div className="fa-small fa-mute" style={{ marginTop: 4 }}>
+          기존 사유: {adj.reason}
+        </div>
+        <div className="fa-small" style={{ marginTop: 6 }}>
+          복원 후 예상 잔여:{' '}
+          <b style={{ color: 'var(--green)' }}>
+            {fh(rs.bal)}h → {fh(rs.bal + adj.hours)}h
+          </b>
+        </div>
+      </div>
+      <div className="fa-modal-box">
+        <label className="fa-label">
+          취소 사유
+          <input
+            className="fa-input"
+            placeholder="예: 일정 변경으로 정상 근무 복귀"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </label>
+      </div>
+      <footer>
+        <span className="fa-sp" />
+        <button type="button" className="fa-btn" onClick={onClose}>
+          닫기
+        </button>
+        <button
+          type="button"
+          className="fa-btn amber"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await onConfirmCancel(adj, reason.trim() || '일정 변경으로 정상 근무 복귀', autoNow);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {autoNow ? '즉시 취소 및 시간 복원' : '취소 승인 요청'}
+        </button>
+      </footer>
+    </ModalWrap>
+  );
+}
+
+export function PeriodScheduleModal({ db, actor, activeTeamId, today, onClose, onSave }) {
+  const isLead = actor.role === 'lead' || actor.role === 'admin';
+  const [targetType, setTargetType] = useState('member');
+  const [targetId, setTargetId] = useState(actor.id);
+  const [start, setStart] = useState(`${today.slice(0, 7)}-01`);
+  const [end, setEnd] = useState(addDays(addMonths(`${today.slice(0, 7)}-01`, 1), -1));
+  const [inTime, setInTime] = useState('09:00');
+  const [outTime, setOutTime] = useState('18:00');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const activeProjects = (db.projects || []).filter((p) => p.active);
+
+  return (
+    <ModalWrap onClose={onClose}>
+      <h3>장기 근무시간 변경 (기간 일정 등록)</h3>
+      <p className="fa-small fa-subt">
+        한 달 이상 고객사 요청으로 근무시간이 바뀔 때 한 번만 등록합니다. 종료 후에는 기본 10:00~19:00으로 복귀합니다.
+      </p>
+      <div className="fa-modal-box">
+        <div className="fa-field-row">
+          <label className="fa-label">
+            적용 대상 구분
+            <select
+              className="fa-select"
+              value={targetType}
+              onChange={(e) => {
+                const tp = e.target.value;
+                setTargetType(tp);
+                if (tp === 'member') setTargetId(actor.id);
+                else if (tp === 'team') setTargetId(activeTeamId);
+                else setTargetId(activeProjects[0]?.id || '');
+              }}
+            >
+              <option value="member">개인</option>
+              {isLead && <option value="team">팀 전체</option>}
+              {isLead && activeProjects.length > 0 && <option value="project">프로젝트</option>}
+            </select>
+          </label>
+          <label className="fa-label" style={{ flex: 1 }}>
+            세부 대상
+            <select className="fa-select" value={targetId} onChange={(e) => setTargetId(e.target.value)}>
+              {targetType === 'member' &&
+                (db.members || []).map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.dept})
+                  </option>
+                ))}
+              {targetType === 'team' &&
+                (db.teams || []).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              {targetType === 'project' &&
+                activeProjects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+        </div>
+        <div className="fa-field-row">
+          <label className="fa-label">
+            시작일
+            <input type="date" className="fa-input" value={start} onChange={(e) => setStart(e.target.value)} />
+          </label>
+          <label className="fa-label">
+            종료일 (비우면 계속)
+            <input type="date" className="fa-input" value={end} onChange={(e) => setEnd(e.target.value)} />
+          </label>
+        </div>
+        <div className="fa-field-row">
+          <label className="fa-label">
+            출근
+            <input type="time" className="fa-input" value={inTime} onChange={(e) => setInTime(e.target.value)} />
+          </label>
+          <label className="fa-label">
+            퇴근
+            <input type="time" className="fa-input" value={outTime} onChange={(e) => setOutTime(e.target.value)} />
+          </label>
+          <label className="fa-label" style={{ flex: 1 }}>
+            사유
+            <input
+              className="fa-input"
+              placeholder="예: 12월 고객사 오픈 지원"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </label>
+        </div>
+      </div>
+      <footer>
+        <span className="fa-sp" />
+        <button type="button" className="fa-btn" onClick={onClose}>
+          취소
+        </button>
+        <button
+          type="button"
+          className="fa-btn primary"
+          disabled={busy || !targetId || !start}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await onSave({ targetType, targetId, start, end: end || null, inTime, outTime, weekdaysOnly: true, reason: reason.trim() || '고객사 일정 변경' });
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          기간 일정 적용
+        </button>
+      </footer>
+    </ModalWrap>
+  );
+}
+
+export function RoundManageModal({ db, member, today, onClose, onSaveRound, onDeleteRound, onReserveRound, onStartImmediate, notify }) {
+  const list = sortedRounds(db.rounds, member.id);
+  const lastR = list[list.length - 1];
+  const nxt = nextRound(db.rounds, member.id, today);
+  const defStart = lastR ? addDays(lastR.end, 1) : today;
+  const defMo = db.settings?.defaultRoundMonths || 3;
+  const nextNo = list.reduce((mx, x) => Math.max(mx, x.no), 0) + 1;
+
+  const [edits, setEdits] = useState(() =>
+    Object.fromEntries(list.map((r) => [r.no, { start: r.start, end: r.end }]))
+  );
+  const [rvStart, setRvStart] = useState(defStart);
+  const [rvMonths, setRvMonths] = useState(defMo);
+  const [rvEnd, setRvEnd] = useState(addDays(addMonths(defStart, defMo), -1));
+  const [nrStart, setNrStart] = useState(today);
+  const [nrMonths, setNrMonths] = useState(defMo);
+  const [busy, setBusy] = useState(false);
+
+  const handleRvChange = (nextS, nextM) => {
+    setRvStart(nextS);
+    setRvMonths(nextM);
+    if (nextS) setRvEnd(addDays(addMonths(nextS, nextM), -1));
+  };
+
+  return (
+    <ModalWrap wide onClose={onClose}>
+      <h3>{member.name} · 초과시간 차수 관리 및 다음 차수 예약</h3>
+      <p className="fa-small fa-subt">
+        정산 기간은 기본 3~4개월이며, 법적 정산 이슈 방지를 위해 <b>시작일 + 최대 6개월 이내</b>로만 지정할 수 있습니다. 지난 차수 잔여는 이월되지 않습니다.
+      </p>
+
+      <div className="fa-table-wrap m-card-wrap" style={{ marginTop: 10 }}>
+        <table className="fa-table m-cards">
+          <thead>
+            <tr>
+              <th>차수</th>
+              <th>상태</th>
+              <th>시작일</th>
+              <th>종료일 (최대 6개월)</th>
+              <th className="n">잔여</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {list.slice().reverse().map((r) => {
+              const st = roundStatsForMember(db, member, r, today);
+              const sc = roundStatus(r, today);
+              const val = edits[r.no] || { start: r.start, end: r.end };
+              const maxEnd = addDays(addMonths(val.start, 6), -1);
+              return (
+                <tr key={r.no}>
+                  <td className="m-head" data-label="차수">
+                    <b>{r.no}차</b> <small className="fa-mute">{roundMonthsLabel(r)}</small>
+                  </td>
+                  <td data-label="상태">
+                    <span className={`fa-badge ${sc === 'active' ? 'green' : sc === 'reserved' ? 'purple' : 'gray'}`}>
+                      {sc === 'active' ? `진행중 D-${diffDays(today, r.end)}` : sc === 'reserved' ? '예약됨' : '종료'}
+                    </span>
+                  </td>
+                  <td data-label="시작일">
+                    <input
+                      type="date"
+                      className="fa-input"
+                      style={{ width: 136 }}
+                      value={val.start}
+                      onChange={(e) => setEdits((prev) => ({ ...prev, [r.no]: { ...val, start: e.target.value } }))}
+                    />
+                  </td>
+                  <td data-label="종료일">
+                    <input
+                      type="date"
+                      className="fa-input"
+                      style={{ width: 136 }}
+                      max={maxEnd}
+                      value={val.end}
+                      onChange={(e) => setEdits((prev) => ({ ...prev, [r.no]: { ...val, end: e.target.value } }))}
+                    />
+                  </td>
+                  <td className="n" data-label="잔여">
+                    <span className={`fa-badge ${st.bal >= (db.settings?.hiHours || 20) ? 'amber' : st.bal < 0 ? 'red' : 'blue'}`}>
+                      {fh(st.bal)}h
+                    </span>
+                  </td>
+                  <td className="fa-nw m-actions" data-label="관리">
+                    <button
+                      type="button"
+                      className="fa-btn sm"
+                      disabled={busy}
+                      onClick={async () => {
+                        if (!val.start || !val.end || val.end < val.start) return notify('날짜를 확인해 주세요');
+                        if (val.end > maxEnd) return notify(`최대 6개월 한도(${maxEnd} 이내)를 초과했습니다`);
+                        setBusy(true);
+                        try {
+                          await onSaveRound(member, r.no, val.start, val.end, sc === 'active');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      저장
+                    </button>
+                    {sc === 'reserved' && (
+                      <button
+                        type="button"
+                        className="fa-btn sm danger"
+                        style={{ marginLeft: 4 }}
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            await onDeleteRound(member, r.no);
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        취소
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="fa-modal-box">
+        <h4>
+          <span>다음 차수 기간 예약 ({nextNo}차)</span>
+          <span className="fa-badge purple">현재 차수 유지 · 종료 다음 날 자동 전환</span>
+        </h4>
+        <div className="fa-field-row">
+          <label className="fa-label">
+            시작일
+            <input type="date" className="fa-input" value={rvStart} onChange={(e) => handleRvChange(e.target.value, rvMonths)} />
+          </label>
+          <label className="fa-label">
+            기간
+            <select className="fa-select" value={rvMonths} onChange={(e) => handleRvChange(rvStart, Number(e.target.value))}>
+              <option value={3}>3개월(기본)</option>
+              <option value={4}>4개월(권장)</option>
+              <option value={5}>5개월</option>
+              <option value={6}>6개월(최대)</option>
+            </select>
+          </label>
+          <label className="fa-label">
+            종료 예정일
+            <input type="date" className="fa-input" value={rvEnd} onChange={(e) => setRvEnd(e.target.value)} />
+          </label>
+          <button
+            type="button"
+            className="fa-btn primary"
+            disabled={busy}
+            onClick={async () => {
+              if (!rvStart || !rvEnd || rvEnd < rvStart) return notify('예약 날짜를 확인해 주세요');
+              const maxEnd = addDays(addMonths(rvStart, 6), -1);
+              if (rvEnd > maxEnd) return notify(`최대 6개월 한도(${maxEnd} 이내)를 초과했습니다`);
+              if (lastR && rvStart <= lastR.end) return notify(`이전 ${lastR.no}차 종료일(${lastR.end}) 이후 날짜로 예약해 주세요`);
+              setBusy(true);
+              try {
+                await onReserveRound(member, nextNo, rvStart, rvEnd);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {nextNo}차 예약하기
+          </button>
+        </div>
+        {nxt && (
+          <p className="fa-small" style={{ color: 'var(--purple)', marginTop: 6 }}>
+            이미 {nxt.no}차({nxt.start}~{nxt.end})가 예약되어 있습니다. 위 표에서 수정하거나 취소할 수 있습니다.
+          </p>
+        )}
+      </div>
+
+      <div className="fa-modal-box">
+        <h4>
+          <span>예외: 즉시 새 차수 전환</span>
+          <span className="fa-small fa-mute">오늘({today}) 등 지정일 기준 즉시 전환 시 현재 차수 전날 종료</span>
+        </h4>
+        <div className="fa-field-row">
+          <label className="fa-label">
+            시작일
+            <input type="date" className="fa-input" value={nrStart} onChange={(e) => setNrStart(e.target.value)} />
+          </label>
+          <label className="fa-label">
+            기간
+            <select className="fa-select" value={nrMonths} onChange={(e) => setNrMonths(Number(e.target.value))}>
+              <option value={3}>3개월(기본)</option>
+              <option value={4}>4개월(권장)</option>
+              <option value={5}>5개월</option>
+              <option value={6}>6개월(최대)</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            className="fa-btn sm"
+            disabled={busy}
+            onClick={async () => {
+              if (!nrStart) return;
+              setBusy(true);
+              try {
+                await onStartImmediate(member, nrStart, nrMonths);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            즉시 새 차수 시작
+          </button>
+        </div>
+      </div>
+
+      <footer>
+        <span className="fa-sp" />
+        <button type="button" className="fa-btn" onClick={onClose}>
+          닫기
+        </button>
+      </footer>
+    </ModalWrap>
+  );
+}
+
+export function BulkRoundModal({ db, candidates, preIds, today, onClose, onConfirm }) {
+  const defMo = db.settings?.defaultRoundMonths || 3;
+  const [months, setMonths] = useState(defMo);
+  const [selected, setSelected] = useState(() => {
+    const base = preIds?.length
+      ? preIds
+      : candidates.filter((c) => c.left <= (db.settings?.warnDays ?? 20)).map((c) => c.m.id);
+    return new Set(base.length ? base : candidates.map((c) => c.m.id));
+  });
+  const [busy, setBusy] = useState(false);
+
+  const toggleAll = (checked) => {
+    setSelected(checked ? new Set(candidates.map((c) => c.m.id)) : new Set());
+  };
+
+  return (
+    <ModalWrap wide onClose={onClose}>
+      <h3>팀원 다음 차수 일괄 예약</h3>
+      <p className="fa-small fa-subt">
+        각 직원의 현재 차수 종료 다음 날부터 이어지는 차수를 한 번에 예약합니다. (최대 6개월 상한)
+      </p>
+      <div className="fa-modal-box">
+        <div className="fa-field-row">
+          <label className="fa-label">
+            예약 기간
+            <select className="fa-select" value={months} onChange={(e) => setMonths(Number(e.target.value))}>
+              <option value={3}>3개월(기본)</option>
+              <option value={4}>4개월(권장)</option>
+              <option value={5}>5개월</option>
+              <option value={6}>6개월(최대)</option>
+            </select>
+          </label>
+          <span className="fa-small fa-mute">각 직원 현재 차수 종료 다음 날부터 {months}개월 자동 예약</span>
+        </div>
+      </div>
+      <div className="fa-table-wrap m-card-wrap" style={{ marginTop: 10, maxHeight: 280, overflow: 'auto' }}>
+        <table className="fa-table m-cards">
+          <thead>
+            <tr>
+              <th>
+                <input
+                  type="checkbox"
+                  checked={selected.size === candidates.length && candidates.length > 0}
+                  onChange={(e) => toggleAll(e.target.checked)}
+                />
+              </th>
+              <th>이름</th>
+              <th>현재 차수</th>
+              <th>종료일</th>
+              <th>예약될 다음 차수</th>
+            </tr>
+          </thead>
+          <tbody>
+            {candidates.map((c) => {
+              const ns = addDays(c.r.end, 1);
+              const ne = addDays(addMonths(ns, months), -1);
+              return (
+                <tr key={c.m.id}>
+                  <td data-label="선택">
+                    <input
+                      type="checkbox"
+                      checked={selected.has(c.m.id)}
+                      onChange={(e) => {
+                        const next = new Set(selected);
+                        if (e.target.checked) next.add(c.m.id);
+                        else next.delete(c.m.id);
+                        setSelected(next);
+                      }}
+                    />
+                  </td>
+                  <td className="m-head" data-label="이름">
+                    <b>{c.m.name}</b>
+                  </td>
+                  <td data-label="현재 차수">
+                    {c.r.no}차{' '}
+                    <span className={`fa-badge ${c.left <= (db.settings?.warnDays ?? 20) ? 'red' : 'gray'}`} style={{ fontSize: 10 }}>
+                      D-{c.left}
+                    </span>
+                  </td>
+                  <td className="fa-nw" data-label="종료일">
+                    {c.r.end}
+                  </td>
+                  <td className="fa-nw" data-label="다음 차수">
+                    <b>{c.r.no + 1}차</b> · {ns} ~ {ne}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <footer>
+        <span className="fa-sp" />
+        <button type="button" className="fa-btn" onClick={onClose}>
+          취소
+        </button>
+        <button
+          type="button"
+          className="fa-btn primary"
+          disabled={busy || selected.size === 0}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await onConfirm(Array.from(selected), months);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          선택 인원 다음 차수 일괄 예약 ({selected.size}명)
+        </button>
+      </footer>
+    </ModalWrap>
+  );
+}
+
+export function MoveMemberModal({ db, movers, defaultTeam, today, onClose, onConfirm }) {
+  const [teamId, setTeamId] = useState(defaultTeam || db.teams[0]?.id || '사업관리 1팀');
+  const [projectId, setProjectId] = useState('__keep');
+  const [fromDate, setFromDate] = useState(today);
+  const [busy, setBusy] = useState(false);
+  const nextMonthStart = addMonths(`${today.slice(0, 7)}-01`, 1);
+
+  return (
+    <ModalWrap onClose={onClose}>
+      <h3>{movers.length}명 팀 · 프로젝트 구간 이동</h3>
+      <p className="fa-small fa-subt">
+        적용일 전날까지의 근태·초과기록은 기존 팀에 남고, 적용일부터 새 팀/프로젝트로 집계됩니다.
+      </p>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+        {movers.map((m) => (
+          <span key={m.id} className="fa-badge blue">
+            {m.name} ({segAt(m, today)?.teamId || m.dept})
+          </span>
+        ))}
+      </div>
+      <div className="fa-modal-box">
+        <div className="fa-field-row">
+          <label className="fa-label">
+            이동할 팀
+            <select className="fa-select" value={teamId} onChange={(e) => setTeamId(e.target.value)}>
+              {db.teams.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="fa-label">
+            프로젝트
+            <select className="fa-select" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+              <option value="__keep">현재 프로젝트 유지</option>
+              {(db.projects || []).filter((p) => p.active).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="fa-label">
+            적용 시작일
+            <input type="date" className="fa-input" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+          </label>
+        </div>
+        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+          <button type="button" className="fa-btn sm" onClick={() => setFromDate(today)}>
+            오늘 ({today})
+          </button>
+          <button type="button" className="fa-btn sm" onClick={() => setFromDate(nextMonthStart)}>
+            다음 달 1일 ({nextMonthStart})
+          </button>
+        </div>
+      </div>
+      <footer>
+        <span className="fa-sp" />
+        <button type="button" className="fa-btn" onClick={onClose}>
+          취소
+        </button>
+        <button
+          type="button"
+          className="fa-btn primary"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await onConfirm(movers, teamId, projectId, fromDate);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          이동 적용
+        </button>
+      </footer>
+    </ModalWrap>
+  );
+}
+
+export function NoticeFormModal({ db, notice, defaultTeamId, onClose, onSave, onDelete, notify }) {
+  const [teamId, setTeamId] = useState(notice ? notice.teamId : defaultTeamId || 'all');
+  const [pinned, setPinned] = useState(notice ? !!notice.pinned : true);
+  const [title, setTitle] = useState(notice?.title || '');
+  const [content, setContent] = useState(notice?.content || '');
+  const [busy, setBusy] = useState(false);
+
+  return (
+    <ModalWrap onClose={onClose}>
+      <h3>{notice ? '팀장 공지 수정' : '새 팀장 공지 등록'}</h3>
+      <p className="fa-small fa-subt">등록한 공지는 대상 팀원의 내 근태 · 팀 근태 상단에 즉시 표시됩니다.</p>
+      <div className="fa-modal-box">
+        <div className="fa-field-row">
+          <label className="fa-label" style={{ minWidth: 160 }}>
+            대상 범위
+            <select className="fa-select" value={teamId} onChange={(e) => setTeamId(e.target.value)}>
+              <option value="all">전체 팀</option>
+              {db.teams.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 700, padding: '8px 4px', cursor: 'pointer' }}>
+            <input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} />
+            중요 공지 상단 고정
+          </label>
+        </div>
+        <div className="fa-field-row">
+          <label className="fa-label" style={{ flex: 1 }}>
+            공지 제목
+            <input
+              className="fa-input"
+              placeholder="예: 연말 차수 마감 및 근무조정 신청 안내"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+          </label>
+        </div>
+        <div className="fa-field-row">
+          <label className="fa-label" style={{ flex: 1 }}>
+            공지 내용
+            <textarea
+              className="fa-input"
+              rows={4}
+              style={{ minHeight: 92, resize: 'vertical', lineHeight: 1.5 }}
+              placeholder="팀원들이 확인할 안내 내용을 입력해 주세요"
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+            />
+          </label>
+        </div>
+      </div>
+      <footer>
+        {notice && (
+          <button
+            type="button"
+            className="fa-btn danger"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await onDelete(notice);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            삭제
+          </button>
+        )}
+        <span className="fa-sp" />
+        <button type="button" className="fa-btn" onClick={onClose}>
+          취소
+        </button>
+        <button
+          type="button"
+          className="fa-btn primary"
+          disabled={busy}
+          onClick={async () => {
+            if (!title.trim()) return notify('공지 제목을 입력해 주세요');
+            if (!content.trim()) return notify('공지 내용을 입력해 주세요');
+            setBusy(true);
+            try {
+              await onSave({ ...notice, teamId, pinned, title: title.trim(), content: content.trim() });
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {notice ? '공지 수정' : '공지 등록'}
+        </button>
+      </footer>
+    </ModalWrap>
+  );
+}
+
+export function NoticeDetailModal({ notice, isLead, onClose, onTogglePin, onEdit, onDelete }) {
+  const tLabel = notice.teamId === 'all' ? '전체 팀' : notice.teamId;
+  return (
+    <ModalWrap onClose={onClose}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+        {notice.pinned && <span className="fa-badge amber">중요</span>}
+        <span className={`fa-badge ${notice.teamId === 'all' ? 'purple' : 'blue'}`}>{tLabel}</span>
+        <span className="fa-small fa-mute">
+          {notice.authorName} {notice.authorRole} · {notice.createdAt}
+          {notice.updatedAt && notice.updatedAt !== notice.createdAt ? ` (수정 ${notice.updatedAt})` : ''}
+        </span>
+      </div>
+      <h3>{notice.title}</h3>
+      <div className="fa-modal-box" style={{ whiteSpace: 'pre-line', fontSize: 13.5, lineHeight: 1.6 }}>
+        {notice.content}
+      </div>
+      <footer>
+        {isLead && (
+          <>
+            <button type="button" className="fa-btn sm" onClick={() => onTogglePin(notice)}>
+              {notice.pinned ? '고정 해제' : '상단 고정'}
+            </button>
+            <button type="button" className="fa-btn sm" onClick={() => onEdit(notice)}>
+              수정
+            </button>
+            <button type="button" className="fa-btn sm danger" onClick={() => onDelete(notice)}>
+              삭제
+            </button>
+          </>
+        )}
+        <span className="fa-sp" />
+        <button type="button" className="fa-btn primary" onClick={onClose}>
+          확인
+        </button>
+      </footer>
+    </ModalWrap>
+  );
+}
+
+export function TeamDayModal({ db, teamId, initDate, isLead, onClose, onSave }) {
+  const getTd = (dt) => ((db.teamDays || {})[teamId] || {})[dt] || { sch: '', note: '' };
+  const [dt, setDt] = useState(initDate);
+  const [sch, setSch] = useState(getTd(initDate).sch || '');
+  const [note, setNote] = useState(getTd(initDate).note || '');
+  const [busy, setBusy] = useState(false);
+  const hasCur = Boolean(getTd(dt).sch || getTd(dt).note);
+
+  return (
+    <ModalWrap onClose={onClose}>
+      <h3>
+        팀 일정 · 특이사항 <span className="fa-mute">· {teamId}</span>
+      </h3>
+      <p className="fa-small fa-subt">
+        {isLead ? '팀 근태 상단 팀 일정 줄에 표시할 일정과 특이사항(!)을 등록합니다.' : '팀장이 등록한 팀 일정과 특이사항입니다.'}
+      </p>
+      <div className="fa-modal-box">
+        <div className="fa-field-row">
+          <label className="fa-label">
+            날짜
+            <input
+              type="date"
+              className="fa-input"
+              value={dt}
+              disabled={!isLead}
+              onChange={(e) => {
+                const nextDt = e.target.value;
+                setDt(nextDt);
+                const next = getTd(nextDt);
+                setSch(next.sch || '');
+                setNote(next.note || '');
+              }}
+            />
+          </label>
+        </div>
+        <div className="fa-field-row">
+          <label className="fa-label" style={{ flex: 1 }}>
+            팀 일정 <small className="fa-mute">(한 줄 · 상단 팀 일정 줄 표시)</small>
+            <input
+              className="fa-input"
+              maxLength={40}
+              placeholder="예: 정기 업데이트 QA, 주간 보고"
+              value={sch}
+              readOnly={!isLead}
+              onChange={(e) => setSch(e.target.value)}
+            />
+          </label>
+        </div>
+        <div className="fa-field-row">
+          <label className="fa-label" style={{ flex: 1 }}>
+            특이사항 <small className="fa-mute">(일별 공유 사항 · 셀 우측 ! 표시)</small>
+            <textarea
+              className="fa-input"
+              rows={3}
+              maxLength={300}
+              style={{ minHeight: 76, resize: 'vertical', lineHeight: 1.5 }}
+              placeholder="예: 서버 점검 09:00~11:00, 고객사 검수 미팅"
+              value={note}
+              readOnly={!isLead}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </label>
+        </div>
+      </div>
+      <footer>
+        {isLead && hasCur && (
+          <button
+            type="button"
+            className="fa-btn danger"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await onSave(teamId, dt, '', '');
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            일정 삭제
+          </button>
+        )}
+        <span className="fa-sp" />
+        <button type="button" className="fa-btn" onClick={onClose}>
+          {isLead ? '취소' : '닫기'}
+        </button>
+        {isLead && (
+          <button
+            type="button"
+            className="fa-btn primary"
+            disabled={busy || !dt}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await onSave(teamId, dt, sch.trim(), note.trim());
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            일정 저장
+          </button>
+        )}
+      </footer>
+    </ModalWrap>
+  );
+}
+
+export function MigrationSqlModal({ missingTables, sqlText, onClose, notify }) {
+  return (
+    <ModalWrap wide onClose={onClose}>
+      <h3>Supabase 확장 테이블 SQL 안내</h3>
+      <p className="fa-small fa-subt">
+        캡스 출입·그룹웨어 휴가·단기 근무시간 예외·소명·현재 차수는 이미 Supabase와 실시간 연동 중입니다. 아래 확장 테이블(
+        {missingTables.join(', ')})을 Supabase SQL Editor에서 한 번 실행하면 공지·팀 일정·조정 사용 신청·메모까지 DB에 영구 저장됩니다.
+      </p>
+      <div className="fa-modal-box">
+        <pre
+          style={{
+            maxHeight: 320,
+            overflow: 'auto',
+            fontSize: 11.5,
+            lineHeight: 1.45,
+            whiteSpace: 'pre-wrap',
+            fontFamily: 'var(--mono)',
+          }}
+        >
+          {sqlText || '-- supabase/migrations/20261214_create_field_attendance_tables.sql 파일을 참고하세요.'}
+        </pre>
+      </div>
+      <footer>
+        <span className="fa-sp" />
+        <button type="button" className="fa-btn" onClick={onClose}>
+          닫기
+        </button>
+        <button
+          type="button"
+          className="fa-btn primary"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(sqlText || '');
+              notify('SQL을 클립보드에 복사했습니다');
+            } catch {
+              notify('복사하지 못했습니다. 위 내용을 직접 선택해 복사해 주세요');
+            }
+          }}
+        >
+          SQL 복사
+        </button>
+      </footer>
+    </ModalWrap>
+  );
+}

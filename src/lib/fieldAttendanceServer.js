@@ -1,0 +1,1164 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { getAdminClient } from './supabaseClient';
+import {
+  fetchAttendanceLogs,
+  fetchEmployeeSchedules,
+  fetchEmployeeOvertimeRounds,
+  saveEmployeeOvertimeRound,
+  saveScheduleOverride,
+  deleteScheduleOverride,
+  saveManualCheckin,
+  decideManualCheckin,
+  saveAttendanceCorrection,
+  saveAttendanceLogAdjustment,
+} from './supabaseDb';
+import { clearAttendanceCache } from './attendanceCache';
+import { getKstDateKey, getKstMonthKey, shiftKstDateKey } from './kstDate';
+import { isExternalBusinessDept, normalizeDeptLoose, normalizeEmpNoKey } from './dashboardUtils';
+import { buildFallbackHolidayMap } from './holidayFallback.mjs';
+import { isLeaderPosition, isExecutivePosition, isAdminRole } from './roleUtils';
+import { getLeaveMeta } from './leaveRules';
+import {
+  TWO_HOUR_LEAVE_CODES,
+  toMinutes,
+  normalizeTime,
+  isOvernightSchedule,
+  getEarlyMorningCarryoverCutoffMinutes,
+} from './attendanceCalculations';
+import {
+  buildEmployeeScheduleMap,
+  buildScheduleOverrideMap,
+  buildTeamSchedulePatternMap,
+  resolveSchedulePairForDate,
+} from './scheduleResolver';
+import {
+  getAdjustmentDeductionHours,
+  stripAdjustmentDeductionNote,
+} from './scheduleUtils';
+import {
+  FIELD_TEAMS,
+  addDays,
+  addMonths,
+  normalizeTeamKey,
+} from './fieldAttendanceEngine';
+
+const isMissingTableError = (error) => {
+  const msg = String(error?.message || '').toLowerCase();
+  return (
+    error?.code === '42P01' ||
+    error?.code === 'PGRST205' ||
+    msg.includes('does not exist') ||
+    msg.includes('could not find the table') ||
+    msg.includes('schema cache')
+  );
+};
+
+async function safeQuery(tableName, queryBuilder, missingSet) {
+  try {
+    const { data, error } = await queryBuilder;
+    if (error) {
+      if (isMissingTableError(error)) {
+        missingSet.add(tableName);
+        return [];
+      }
+      throw error;
+    }
+    return data || [];
+  } catch (err) {
+    if (isMissingTableError(err)) {
+      missingSet.add(tableName);
+      return [];
+    }
+    throw err;
+  }
+}
+
+export function getFieldAttendanceMigrationSql() {
+  try {
+    const sqlPath = path.join(process.cwd(), 'supabase', 'migrations', '20261214_create_field_attendance_tables.sql');
+    if (fs.existsSync(sqlPath)) {
+      return fs.readFileSync(sqlPath, 'utf8');
+    }
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+const getDefaultRoundForToday = (todayStr) => {
+  const [y, m] = todayStr.split('-').map(Number);
+  const qStartMonth = Math.floor((m - 1) / 3) * 3 + 1;
+  const start = `${y}-${String(qStartMonth).padStart(2, '0')}-01`;
+  const end = addDays(addMonths(start, 3), -1);
+  return { no: 1, start, end, auto: true, editedBy: '기본값' };
+};
+
+const parseRoundNo = (roundName = '') => {
+  const m = String(roundName || '').match(/(\d+)/);
+  return m ? Math.max(1, Number(m[1])) : 1;
+};
+
+const parseKstHm = (value) => {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const hasTz = /([zZ]|[+-]\d{2}:\d{2})$/.test(raw);
+  if (!hasTz) {
+    if (raw.includes('T')) return raw.split('T')[1].slice(0, 5);
+    if (raw.includes(' ')) return raw.split(' ')[1].slice(0, 5);
+    return raw.slice(0, 5);
+  }
+  const dt = new Date(raw);
+  if (Number.isNaN(dt.getTime())) return raw.slice(0, 5);
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Seoul',
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(dt);
+};
+
+const parseLeaveEntry = (leave) => {
+  const meta = getLeaveMeta(leave);
+  const code = String(leave?.leaveCode || leave?.leave_code || '').trim();
+  const label = leave?.leaveName || meta.label || '휴가';
+  const days = parseFloat(leave?.leaveDays || '0');
+
+  if (code === '12' || code === '60' || days >= 1.0) {
+    return { code, label, hours: 8, slot: 'all' };
+  }
+  if (code === '16' || code === '61' || (/오전/.test(label) && days >= 0.49)) {
+    return { code, label, hours: 4, slot: 'am' };
+  }
+  if (code === '17' || code === '62' || (/오후/.test(label) && days >= 0.49)) {
+    return { code, label, hours: 4, slot: 'pm' };
+  }
+  if (TWO_HOUR_LEAVE_CODES.has(code) || /2시간|반반차/.test(label) || (days > 0 && days < 0.49)) {
+    const slot = /오후|13|14|15|16|17/.test(label) ? 'pm' : 'am';
+    return { code, label, hours: 2, slot };
+  }
+  const fallbackHours = days > 0 ? Math.round(days * 8 * 10) / 10 : 8;
+  return {
+    code,
+    label,
+    hours: fallbackHours,
+    slot: fallbackHours >= 8 ? 'all' : /오후/.test(label) ? 'pm' : 'am',
+  };
+};
+
+const listMonthsInRange = (startDate, endDate, maxMonths = 7) => {
+  if (!startDate || !endDate || endDate < startDate) return [];
+  const [sy, sm] = startDate.slice(0, 7).split('-').map(Number);
+  const [ey, em] = endDate.slice(0, 7).split('-').map(Number);
+  const list = [];
+  let y = sy;
+  let m = sm;
+  while (y < ey || (y === ey && m <= em)) {
+    list.push(`${y}-${String(m).padStart(2, '0')}`);
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+    if (list.length >= maxMonths) break;
+  }
+  return list;
+};
+
+const parseManualNote = (note) => {
+  const raw = String(note || '').trim();
+  if (!raw) return { reason: '', evidence: '수동 소명' };
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return {
+        reason: String(parsed.reason || '').trim(),
+        evidence: String(parsed.evidence || '수동 소명').trim(),
+        inTime: parsed.inTime ? String(parsed.inTime).slice(0, 5) : '',
+        outTime: parsed.outTime ? String(parsed.outTime).slice(0, 5) : '',
+      };
+    }
+  } catch {
+    // plain text
+  }
+  const evMatch = raw.match(/^\[증빙:([^\]]+)\]\s*(.*)$/);
+  if (evMatch) {
+    return { evidence: evMatch[1].trim(), reason: evMatch[2].trim() };
+  }
+  return { reason: raw, evidence: '수동 소명' };
+};
+
+export async function loadFieldAttendancePayload(selectedMonthParam) {
+  const supabase = getAdminClient();
+  const today = getKstDateKey();
+  const selectedMonth = /^\d{4}-\d{2}$/.test(String(selectedMonthParam || ''))
+    ? selectedMonthParam
+    : getKstMonthKey();
+
+  const missingSet = new Set();
+
+  const [
+    empRes,
+    profileRes,
+    baseOvertimeRounds,
+    fieldProjects,
+    fieldAssignments,
+    fieldRounds,
+    fieldPeriodSchedules,
+    fieldAdjRequests,
+    fieldTeamDays,
+    fieldNotices,
+    fieldMemos,
+    fieldCustomHolidays,
+    fieldSettingsRows,
+    fieldLogs,
+  ] = await Promise.all([
+    supabase
+      .from('sa_employees')
+      .select('emp_no, name, dept, email, login_id, status, is_active, hr_state_code, hr_state_date')
+      .order('dept', { ascending: true })
+      .order('name', { ascending: true }),
+    supabase
+      .from('sa_profiles')
+      .select('id, emp_no, rank, position, is_admin'),
+    fetchEmployeeOvertimeRounds(null),
+    safeQuery('sa_field_projects', supabase.from('sa_field_projects').select('*').order('created_at', { ascending: true }), missingSet),
+    safeQuery('sa_field_member_assignments', supabase.from('sa_field_member_assignments').select('*').order('from_date', { ascending: true }), missingSet),
+    safeQuery('sa_field_rounds', supabase.from('sa_field_rounds').select('*').order('round_no', { ascending: true }), missingSet),
+    safeQuery('sa_field_period_schedules', supabase.from('sa_field_period_schedules').select('*').order('start_date', { ascending: true }), missingSet),
+    safeQuery('sa_field_adj_requests', supabase.from('sa_field_adj_requests').select('*').order('work_date', { ascending: false }), missingSet),
+    safeQuery('sa_field_team_days', supabase.from('sa_field_team_days').select('*').order('work_date', { ascending: true }), missingSet),
+    safeQuery('sa_field_notices', supabase.from('sa_field_notices').select('*').order('created_at', { ascending: false }), missingSet),
+    safeQuery('sa_field_memos', supabase.from('sa_field_memos').select('*'), missingSet),
+    safeQuery('sa_field_custom_holidays', supabase.from('sa_field_custom_holidays').select('*').order('holiday_date', { ascending: true }), missingSet),
+    safeQuery('sa_field_settings', supabase.from('sa_field_settings').select('*').eq('key', 'default'), missingSet),
+    safeQuery('sa_field_logs', supabase.from('sa_field_logs').select('*').order('created_at', { ascending: false }).limit(80), missingSet),
+  ]);
+
+  if (empRes.error) throw empRes.error;
+  if (profileRes.error) throw profileRes.error;
+
+  const profileByEmpNo = new Map();
+  (profileRes.data || []).forEach((p) => {
+    const key = normalizeEmpNoKey(p.emp_no);
+    if (key) profileByEmpNo.set(key, p);
+  });
+
+  const roundEmpSet = new Set((baseOvertimeRounds || []).map((r) => normalizeEmpNoKey(r.emp_no)));
+  const assignByEmp = new Map();
+  (fieldAssignments || []).forEach((row) => {
+    const key = normalizeEmpNoKey(row.emp_no);
+    if (!assignByEmp.has(key)) assignByEmp.set(key, []);
+    assignByEmp.get(key).push(row);
+  });
+
+  const rawExternalEmps = (empRes.data || []).filter((emp) => {
+    const empKey = normalizeEmpNoKey(emp.emp_no);
+    return isExternalBusinessDept(emp.dept) || roundEmpSet.has(empKey) || assignByEmp.has(empKey);
+  });
+
+  const targetEmpNos = rawExternalEmps.map((e) => String(e.emp_no).trim()).filter(Boolean);
+  const employeeSchedules = targetEmpNos.length ? await fetchEmployeeSchedules(targetEmpNos) : [];
+  const employeeScheduleMap = buildEmployeeScheduleMap(employeeSchedules);
+
+  const baseRoundMap = new Map();
+  (baseOvertimeRounds || []).forEach((r) => {
+    baseRoundMap.set(normalizeEmpNoKey(r.emp_no), r);
+  });
+
+  const fieldRoundsByEmp = new Map();
+  (fieldRounds || []).forEach((r) => {
+    const key = normalizeEmpNoKey(r.emp_no);
+    if (!fieldRoundsByEmp.has(key)) fieldRoundsByEmp.set(key, []);
+    fieldRoundsByEmp.get(key).push({
+      no: Number(r.round_no),
+      start: String(r.start_date).slice(0, 10),
+      end: String(r.end_date).slice(0, 10),
+      auto: Boolean(r.is_auto),
+      editedBy: r.edited_by || '관리자',
+    });
+  });
+
+  const rounds = {};
+  const members = rawExternalEmps.map((emp) => {
+    const empNo = String(emp.emp_no).trim();
+    const empKey = normalizeEmpNoKey(empNo);
+    const profile = profileByEmpNo.get(empKey) || {};
+    const teamId = normalizeTeamKey(emp.dept || '사업관리 1팀');
+    const isAdmin = isAdminRole(profile);
+    const isLead = isLeaderPosition(profile.position) || isExecutivePosition(profile.position);
+    const role = isAdmin ? 'admin' : isLead ? 'lead' : 'member';
+    const baseSch = employeeScheduleMap.get(empKey) || {};
+    const customAssigns = assignByEmp.get(empKey) || [];
+    const resigned = emp.status === 'resigned' || emp.is_active === false;
+    const leaveDate = customAssigns[0]?.leave_date
+      ? String(customAssigns[0].leave_date).slice(0, 10)
+      : resigned
+        ? String(emp.hr_state_date || today).slice(0, 10)
+        : null;
+    const joinDate = customAssigns[0]?.join_date
+      ? String(customAssigns[0].join_date).slice(0, 10)
+      : '2025-01-01';
+
+    const assign = customAssigns.length
+      ? customAssigns.map((a) => ({
+          teamId: normalizeTeamKey(a.team_name || teamId),
+          projectId: a.project_id || '',
+          from: String(a.from_date).slice(0, 10),
+          to: a.to_date ? String(a.to_date).slice(0, 10) : null,
+        }))
+      : [{ teamId, projectId: '', from: joinDate, to: leaveDate }];
+
+    const fRounds = fieldRoundsByEmp.get(empKey);
+    const bRound = baseRoundMap.get(empKey);
+    if (fRounds && fRounds.length > 0) {
+      rounds[empNo] = fRounds;
+    } else if (bRound) {
+      rounds[empNo] = [
+        {
+          no: parseRoundNo(bRound.round_name),
+          start: String(bRound.start_date).slice(0, 10),
+          end: String(bRound.end_date).slice(0, 10),
+          auto: false,
+          editedBy: '기존 설정',
+        },
+      ];
+    } else {
+      rounds[empNo] = [getDefaultRoundForToday(today)];
+    }
+
+    const baseStart = baseSch.start && !(baseSch.start === '08:00' && (!baseSch.end || baseSch.end === '17:00'))
+      ? baseSch.start
+      : '10:00';
+    const baseEnd = baseStart === '10:00' ? '19:00' : (baseSch.end || '19:00');
+
+    return {
+      id: empNo,
+      empNo,
+      name: emp.name || empNo,
+      dept: emp.dept || teamId,
+      rank: profile.rank || '매니저',
+      position: profile.position || '',
+      empType: customAssigns[0]?.emp_type || (isLead ? '팀장' : isAdmin ? '관리자' : '정규직'),
+      role,
+      joinDate,
+      leaveDate,
+      baseScheduleStart: baseStart,
+      baseScheduleEnd: baseEnd,
+      assign,
+    };
+  });
+
+  // Determine months to fetch from Supabase attendance logs
+  const monthSet = new Set([selectedMonth]);
+  Object.values(rounds).forEach((list) => {
+    list.forEach((r) => {
+      if (r.start <= today) {
+        const cappedEnd = r.end > today ? today : r.end;
+        listMonthsInRange(r.start, cappedEnd, 7).forEach((m) => monthSet.add(m));
+      }
+    });
+  });
+  const monthsToFetch = Array.from(monthSet).sort().slice(-8);
+
+  const monthResults = targetEmpNos.length
+    ? await Promise.all(
+        monthsToFetch.map((m) =>
+          fetchAttendanceLogs(m, { empNo: targetEmpNos, dashboardOnly: false, excludeLogs: false })
+        )
+      )
+    : [];
+
+  // Merge multi-month attendance data
+  const seenLogKey = new Set();
+  const rawLogs = [];
+  const rawLeaves = [];
+  const seenLeaveKey = new Set();
+  const corrections = [];
+  const seenCorrKey = new Set();
+  const overrides = [];
+  const seenOvKey = new Set();
+  const teamSchedulePatterns = [];
+  const seenPatKey = new Set();
+  const manualCheckins = [];
+  const seenManualId = new Set();
+
+  monthResults.forEach((res) => {
+    if (!res) return;
+    (res.logs || []).forEach((log) => {
+      const k = log.id ? `id:${log.id}` : `${log.empNo}_${log.logTime}_${log.eventType}`;
+      if (!seenLogKey.has(k)) {
+        seenLogKey.add(k);
+        rawLogs.push(log);
+      }
+    });
+    (res.leaves || []).forEach((lv) => {
+      const k = `${lv.empNo}_${lv.startDate}_${lv.endDate}_${lv.leaveCode}`;
+      if (!seenLeaveKey.has(k)) {
+        seenLeaveKey.add(k);
+        rawLeaves.push(lv);
+      }
+    });
+    (res.corrections || []).forEach((c) => {
+      const k = `${c.emp_no}_${c.work_date}`;
+      if (!seenCorrKey.has(k)) {
+        seenCorrKey.add(k);
+        corrections.push(c);
+      }
+    });
+    (res.overrides || []).forEach((o) => {
+      const k = `${o.emp_no}_${o.work_date}`;
+      if (!seenOvKey.has(k)) {
+        seenOvKey.add(k);
+        overrides.push(o);
+      }
+    });
+    (res.teamSchedulePatterns || []).forEach((p) => {
+      const k = `${p.dept_name}_${p.work_date}`;
+      if (!seenPatKey.has(k)) {
+        seenPatKey.add(k);
+        teamSchedulePatterns.push(p);
+      }
+    });
+    (res.manualCheckins || []).forEach((mc) => {
+      if (!seenManualId.has(mc.id)) {
+        seenManualId.add(mc.id);
+        manualCheckins.push(mc);
+      }
+    });
+  });
+
+  // Build maps using exact app schedule & workDate logic
+  const employeeDeptMap = new Map(members.map((m) => [m.id, m.dept || '']));
+  const overrideMap = buildScheduleOverrideMap(overrides);
+  const teamPatternMap = buildTeamSchedulePatternMap(teamSchedulePatterns);
+
+  const getSchedulePair = (empNo, dept, dateStr) => {
+    const empKey = normalizeEmpNoKey(empNo);
+    const override = overrideMap.get(`${empKey}_${dateStr}`) || null;
+    const normalizedDept = String(dept || '').trim().replace(/\s+/g, '');
+    const teamPattern = teamPatternMap.get(`${normalizedDept}_${dateStr}`) || null;
+    const baseSchedule = employeeScheduleMap.get(empKey) || {};
+    return resolveSchedulePairForDate({
+      dept,
+      dateStr,
+      baseScheduleStart: baseSchedule.start || '08:00',
+      baseScheduleEnd: baseSchedule.end || '',
+      override,
+      teamPattern,
+    });
+  };
+
+  const getWorkWindow = (workDate, schedule) => {
+    if (!schedule?.start || !schedule?.end) return null;
+    const start = new Date(`${workDate}T${normalizeTime(schedule.start, '08:00')}:00+09:00`);
+    const end = new Date(`${workDate}T${normalizeTime(schedule.end, '17:00')}:00+09:00`);
+    const overnight = toMinutes(schedule.end) <= toMinutes(schedule.start);
+    if (overnight) end.setDate(end.getDate() + 1);
+    return {
+      start: new Date(start.getTime() - (overnight ? 3 : 0) * 60 * 60 * 1000),
+      end: new Date(end.getTime() + 5 * 60 * 60 * 1000),
+    };
+  };
+
+  const isLogInWindow = (logTime, workDate, schedule) => {
+    const ts = new Date(`${String(logTime || '').replace(' ', 'T')}+09:00`).getTime();
+    const w = getWorkWindow(workDate, schedule);
+    return w ? ts >= w.start.getTime() && ts <= w.end.getTime() : false;
+  };
+
+  const assignWorkDate = (log) => {
+    const actualDate = String(log.logTime || '').split(' ')[0];
+    if (!actualDate) return null;
+    if (log.workDate && log.workDate !== actualDate) return log.workDate;
+    const dept = employeeDeptMap.get(String(log.empNo || '').trim()) || '';
+    const cutoff = getEarlyMorningCarryoverCutoffMinutes(dept);
+    if (cutoff !== null) {
+      const timeOnly = String(log.logTime || '').split(' ')[1] || '00:00:00';
+      if (toMinutes(timeOnly) < cutoff) return shiftKstDateKey(actualDate, -1);
+    }
+    const prevDate = shiftKstDateKey(actualDate, -1);
+    const prevSch = getSchedulePair(log.empNo, dept, prevDate);
+    if (isOvernightSchedule(prevSch) && isLogInWindow(log.logTime, prevDate, prevSch)) return prevDate;
+    return actualDate;
+  };
+
+  const logsByEmpDate = {};
+  rawLogs.forEach((log) => {
+    if (log.isIgnored) return;
+    const empNo = String(log.empNo || '').trim();
+    const workDate = assignWorkDate(log);
+    if (!empNo || !workDate) return;
+    const dept = employeeDeptMap.get(empNo) || '';
+    const schedulePair = getSchedulePair(empNo, dept, workDate);
+    const timeOnly = String(log.logTime || '').split(' ')[1] || '00:00:00';
+    const minutes = toMinutes(timeOnly);
+    const scheduledOrder =
+      schedulePair && schedulePair.end && toMinutes(schedulePair.end) <= toMinutes(schedulePair.start) && Math.floor(minutes / 60) < 12
+        ? minutes + 1440
+        : minutes;
+    const workOrder = Number.isFinite(Number(log.workOrder)) && (log.isAdjustedCheckout || log.isAdjustedCheckin)
+      ? Number(log.workOrder)
+      : scheduledOrder;
+
+    if (!logsByEmpDate[empNo]) logsByEmpDate[empNo] = {};
+    if (!logsByEmpDate[empNo][workDate]) logsByEmpDate[empNo][workDate] = [];
+    logsByEmpDate[empNo][workDate].push({ ...log, workDate, workOrder });
+  });
+
+  const correctionMap = new Map();
+  corrections.forEach((c) => {
+    correctionMap.set(`${String(c.emp_no).trim()}_${String(c.work_date).slice(0, 10)}`, c.corrected_out_time);
+  });
+
+  const caps = {};
+  Object.entries(logsByEmpDate).forEach(([empNo, dateMap]) => {
+    caps[empNo] = {};
+    Object.entries(dateMap).forEach(([dateStr, list]) => {
+      const sorted = list.slice().sort(
+        (a, b) =>
+          (Number.isFinite(Number(a.manualPriority)) ? Number(a.manualPriority) : 1) -
+            (Number.isFinite(Number(b.manualPriority)) ? Number(b.manualPriority) : 1) ||
+          (a.workOrder ?? 0) - (b.workOrder ?? 0) ||
+          String(a.logTime || '').localeCompare(String(b.logTime || ''))
+      );
+      const first = sorted[0];
+      const last = sorted[sorted.length - 1];
+      const inTime = first?.logTime ? String(first.logTime).split(' ')[1]?.slice(0, 5) : null;
+      const correctedOut = correctionMap.get(`${empNo}_${dateStr}`);
+      let outTime = null;
+      if (correctedOut) {
+        outTime = parseKstHm(correctedOut);
+      } else if (sorted.length >= 2 && last?.logTime && last.logTime !== first?.logTime) {
+        outTime = String(last.logTime).split(' ')[1]?.slice(0, 5);
+      }
+      if (inTime || outTime) {
+        caps[empNo][dateStr] = { inTime, outTime };
+      }
+    });
+  });
+
+  // Also include corrections that had no CAPS logs at all
+  correctionMap.forEach((correctedOut, key) => {
+    const [empNo, dateStr] = key.split('_');
+    if (!caps[empNo]) caps[empNo] = {};
+    if (!caps[empNo][dateStr]) {
+      caps[empNo][dateStr] = { inTime: null, outTime: parseKstHm(correctedOut) };
+    }
+  });
+
+  // Map leaves per empNo -> date
+  const gwLeaves = {};
+  const empByKey = new Map(members.map((m) => [normalizeEmpNoKey(m.id), m.id]));
+  rawLeaves.forEach((lv) => {
+    const empId = empByKey.get(normalizeEmpNoKey(lv.empNo)) || String(lv.empNo).trim();
+    if (!empId) return;
+    const startCompact = String(lv.startDate || '').replace(/\D/g, '');
+    const endCompact = String(lv.endDate || '').replace(/\D/g, '');
+    if (startCompact.length !== 8 || endCompact.length !== 8) return;
+    const startIso = `${startCompact.slice(0, 4)}-${startCompact.slice(4, 6)}-${startCompact.slice(6, 8)}`;
+    const endIso = `${endCompact.slice(0, 4)}-${endCompact.slice(4, 6)}-${endCompact.slice(6, 8)}`;
+    const parsed = parseLeaveEntry(lv);
+    if (!gwLeaves[empId]) gwLeaves[empId] = {};
+    for (let d = startIso; d <= endIso && d <= addDays(startIso, 60); d = addDays(d, 1)) {
+      if (!gwLeaves[empId][d]) gwLeaves[empId][d] = [];
+      gwLeaves[empId][d].push(parsed);
+    }
+  });
+
+  // Map overrides & existing [adjustment_deduction:X.X]
+  const dayOverrides = {};
+  const overrideDeductions = [];
+  overrides.forEach((o) => {
+    const empId = empByKey.get(normalizeEmpNoKey(o.emp_no)) || String(o.emp_no).trim();
+    const dateStr = String(o.work_date || '').slice(0, 10);
+    if (!empId || !dateStr) return;
+    if (!dayOverrides[empId]) dayOverrides[empId] = {};
+    const cleanNote = stripAdjustmentDeductionNote(o.note || '');
+    const dedHours = getAdjustmentDeductionHours(o.note || '');
+    dayOverrides[empId][dateStr] = {
+      inTime: o.schedule_start ? String(o.schedule_start).slice(0, 5) : '',
+      outTime: o.schedule_end ? String(o.schedule_end).slice(0, 5) : '',
+      reason: cleanNote === '__SCHEDULE_REMOVED__' ? '' : cleanNote,
+      removed: cleanNote === '__SCHEDULE_REMOVED__',
+    };
+    if (dedHours > 0) {
+      overrideDeductions.push({
+        id: `ovded_${empId}_${dateStr}`,
+        empId,
+        date: dateStr,
+        slot: 'pm',
+        hours: dedHours,
+        reason: cleanNote || '기존 근무조정 차감',
+        status: 'approved',
+        by: '기존 일정조정',
+        at: dateStr,
+        fromOverride: true,
+      });
+    }
+  });
+
+  // Map manual checkins -> appeals
+  const appeals = manualCheckins
+    .filter((mc) => {
+      const t = String(mc.check_type || '');
+      return (t.includes('출근') || t.includes('퇴근')) && !t.includes('근무일정');
+    })
+    .map((mc) => {
+      const empId = empByKey.get(normalizeEmpNoKey(mc.emp_no)) || String(mc.emp_no).trim();
+      const dateStr = String(mc.work_date || '').slice(0, 10);
+      const parsed = parseManualNote(mc.note);
+      const hm = parseKstHm(mc.check_time);
+      const existingCaps = (caps[empId] || {})[dateStr] || {};
+      const isIn = String(mc.check_type || '').includes('출근');
+      return {
+        id: `mc_${mc.id}`,
+        manualId: mc.id,
+        empId,
+        date: dateStr,
+        inTime: parsed.inTime || (isIn ? hm : existingCaps.inTime || '10:00'),
+        outTime: parsed.outTime || (!isIn ? hm : existingCaps.outTime || '19:00'),
+        evidence: parsed.evidence || '수동 소명',
+        reason: parsed.reason || String(mc.note || ''),
+        status: mc.admin_decision === 'approved' ? 'approved' : mc.admin_decision === 'rejected' ? 'rejected' : 'pending',
+        at: String(mc.created_at || dateStr).slice(0, 10),
+      };
+    });
+
+  // Map field adj requests + merge overrideDeductions where no field adj exists
+  const adjRequests = (fieldAdjRequests || []).map((r) => ({
+    id: r.id,
+    empId: empByKey.get(normalizeEmpNoKey(r.emp_no)) || String(r.emp_no).trim(),
+    date: String(r.work_date).slice(0, 10),
+    slot: r.slot || 'pm',
+    hours: Number(r.hours || 0),
+    reason: r.reason || '',
+    status: r.status || 'pending',
+    cancelReason: r.cancel_reason || '',
+    cancelAt: r.cancel_at ? String(r.cancel_at).slice(0, 10) : '',
+    by: r.decided_by || '',
+    at: String(r.created_at || r.work_date).slice(0, 10),
+  }));
+  const adjKeySet = new Set(adjRequests.filter((a) => a.status !== 'cancelled' && a.status !== 'rejected').map((a) => `${a.empId}_${a.date}`));
+  overrideDeductions.forEach((od) => {
+    if (!adjKeySet.has(`${od.empId}_${od.date}`)) {
+      adjRequests.push(od);
+    }
+  });
+
+  // Map period schedules (sa_field_period_schedules + sa_team_schedule_patterns)
+  const periodSchedules = (fieldPeriodSchedules || []).map((p) => ({
+    id: p.id,
+    targetType: p.target_type,
+    targetId: p.target_type === 'team' ? normalizeTeamKey(p.target_id) : p.target_id,
+    start: String(p.start_date).slice(0, 10),
+    end: p.end_date ? String(p.end_date).slice(0, 10) : null,
+    inTime: String(p.in_time).slice(0, 5),
+    outTime: String(p.out_time).slice(0, 5),
+    weekdaysOnly: p.weekdays_only !== false,
+    reason: p.reason || '',
+  }));
+
+  // Map memos, teamDays, notices, projects, holidays, settings, logs
+  const memos = {};
+  (fieldMemos || []).forEach((m) => {
+    const empId = empByKey.get(normalizeEmpNoKey(m.emp_no)) || String(m.emp_no).trim();
+    const dt = String(m.work_date).slice(0, 10);
+    if (!memos[empId]) memos[empId] = {};
+    if (m.memo) memos[empId][dt] = m.memo;
+  });
+
+  const teamDays = {};
+  (fieldTeamDays || []).forEach((td) => {
+    const tId = normalizeTeamKey(td.team_name);
+    const dt = String(td.work_date).slice(0, 10);
+    if (!teamDays[tId]) teamDays[tId] = {};
+    if (td.schedule_text || td.note) {
+      teamDays[tId][dt] = { sch: td.schedule_text || '', note: td.note || '' };
+    }
+  });
+
+  const notices = (fieldNotices || []).map((n) => ({
+    id: n.id,
+    teamId: n.team_name === 'all' ? 'all' : normalizeTeamKey(n.team_name),
+    pinned: Boolean(n.pinned),
+    title: n.title,
+    content: n.content,
+    authorId: n.author_emp_no || '',
+    authorName: n.author_name || '관리자',
+    authorRole: n.author_role || '',
+    createdAt: String(n.created_at || today).slice(0, 10),
+    updatedAt: n.updated_at ? String(n.updated_at).slice(0, 10) : null,
+  }));
+
+  const projects = (fieldProjects || []).map((p) => ({
+    id: p.id,
+    name: p.name,
+    color: p.color || '#5B88D6',
+    active: p.is_active !== false,
+  }));
+
+  const customHolidays = {};
+  (fieldCustomHolidays || []).forEach((h) => {
+    customHolidays[String(h.holiday_date).slice(0, 10)] = h.name;
+  });
+
+  const selectedYear = Number(selectedMonth.slice(0, 4)) || Number(today.slice(0, 4));
+  const baseHolidays = {
+    ...buildFallbackHolidayMap(selectedYear - 1),
+    ...buildFallbackHolidayMap(selectedYear),
+    ...buildFallbackHolidayMap(selectedYear + 1),
+  };
+
+  const sRow = fieldSettingsRows?.[0] || {};
+  const settings = {
+    otBreakRule: sRow.ot_break_rule || 'none',
+    approvalMode: sRow.approval_mode || 'leader',
+    warnDays: Number(sRow.warn_days || 20),
+    hiHours: Number(sRow.hi_hours || 20),
+    defaultRoundMonths: Number(sRow.default_round_months || 3),
+  };
+
+  const logs = (fieldLogs || []).map((l) => ({
+    at: parseKstHm(l.created_at) ? `${String(l.created_at).slice(0, 10)} ${parseKstHm(l.created_at)}` : today,
+    by: l.actor_name || '관리자',
+    msg: l.message || '',
+  }));
+
+  return {
+    today,
+    selectedMonth,
+    loadedMonths: monthsToFetch,
+    teams: FIELD_TEAMS,
+    projects,
+    members,
+    rounds,
+    periodSchedules,
+    dayOverrides,
+    gwLeaves,
+    caps,
+    adjRequests,
+    appeals,
+    baseHolidays,
+    customHolidays,
+    memos,
+    teamDays,
+    notices,
+    logs,
+    settings,
+    missingFieldTables: Array.from(missingSet),
+    migrationSql: missingSet.size > 0 ? getFieldAttendanceMigrationSql() : '',
+  };
+}
+
+async function appendFieldLog(supabase, actorName, message) {
+  try {
+    await supabase.from('sa_field_logs').insert({ actor_name: actorName || '관리자', message });
+  } catch {
+    // ignore if sa_field_logs not yet migrated
+  }
+}
+
+export async function executeFieldAttendanceAction(session, body) {
+  const supabase = getAdminClient();
+  const action = String(body?.action || '').trim();
+  const p = body?.payload || {};
+  const actorName = session?.name || '관리자';
+
+  const runFieldOp = async (tableName, fn) => {
+    try {
+      const result = await fn();
+      if (result?.error) {
+        if (isMissingTableError(result.error)) {
+          return { ok: false, missingTable: tableName };
+        }
+        throw result.error;
+      }
+      return { ok: true, data: result?.data || null };
+    } catch (err) {
+      if (isMissingTableError(err)) {
+        return { ok: false, missingTable: tableName };
+      }
+      throw err;
+    }
+  };
+
+  if (action === 'save_override') {
+    await saveScheduleOverride({
+      empNo: p.empNo,
+      workDate: p.workDate,
+      scheduleStart: p.inTime,
+      scheduleEnd: p.outTime,
+      allowOvertime: true,
+      note: p.reason || '단기 일정 변경',
+      userId: session.userId,
+      removed: false,
+    });
+    clearAttendanceCache();
+    await appendFieldLog(supabase, actorName, `${p.empName || p.empNo} ${p.workDate} 단기 근무시간 변경 (${p.inTime}~${p.outTime})`);
+    return { success: true };
+  }
+
+  if (action === 'delete_override') {
+    await deleteScheduleOverride({ empNo: p.empNo, workDate: p.workDate });
+    clearAttendanceCache();
+    await appendFieldLog(supabase, actorName, `${p.empName || p.empNo} ${p.workDate} 단기 예외 해제`);
+    return { success: true };
+  }
+
+  if (action === 'submit_appeal') {
+    const notePayload = JSON.stringify({
+      inTime: p.inTime,
+      outTime: p.outTime,
+      evidence: p.evidence || '팀장 확인',
+      reason: p.reason || '출퇴근 누락 소명',
+    });
+    const outTime = String(p.outTime || '19:00').slice(0, 5);
+    const checkTime = `${p.workDate}T${outTime}:00+09:00`;
+    await saveManualCheckin({
+      empNo: p.empNo,
+      checkType: '수정요청-퇴근',
+      checkTime,
+      workDate: p.workDate,
+      note: notePayload,
+    });
+    clearAttendanceCache();
+    await appendFieldLog(supabase, actorName, `${p.empName || p.empNo} ${p.workDate} 누락 소명 제출`);
+    return { success: true };
+  }
+
+  if (action === 'decide_appeal') {
+    const manualId = Number(p.manualId);
+    if (!manualId) throw new Error('소명 ID가 올바르지 않습니다.');
+    if (p.decision === 'approved') {
+      const outTime = String(p.outTime || '19:00').slice(0, 5);
+      await saveAttendanceCorrection({
+        empNo: p.empNo,
+        workDate: p.workDate,
+        correctedOutTime: `${p.workDate}T${outTime}:00+09:00`,
+        reason: `MANUAL_CHECKIN:${manualId}:${p.reason || '소명 승인'}`,
+        userId: session.userId,
+      });
+      if (p.inTime) {
+        // Check if first CAPS log is missing or differs -> save manual checkin adjustment note if needed
+        const { data: dayLogs } = await supabase
+          .from('sa_attendance')
+          .select('id')
+          .eq('emp_no', p.empNo)
+          .gte('log_time', `${p.workDate}T00:00:00+09:00`)
+          .lte('log_time', `${p.workDate}T23:59:59+09:00`)
+          .limit(1);
+        if (!dayLogs || dayLogs.length === 0) {
+          await saveManualCheckin({
+            empNo: p.empNo,
+            checkType: '수정요청-출근',
+            checkTime: `${p.workDate}T${String(p.inTime).slice(0, 5)}:00+09:00`,
+            workDate: p.workDate,
+            note: p.reason || '소명 출근 보정',
+            adminDecision: 'approved',
+            decidedBy: session.userId,
+          });
+        }
+      }
+    }
+    await decideManualCheckin({ id: manualId, decision: p.decision, userId: session.userId });
+    clearAttendanceCache();
+    await appendFieldLog(supabase, actorName, `${p.workDate} 소명 ${p.decision === 'approved' ? '승인' : '반려'}`);
+    return { success: true };
+  }
+
+  if (action === 'save_round') {
+    const roundNo = Number(p.roundNo || 1);
+    const res = await runFieldOp('sa_field_rounds', () =>
+      supabase
+        .from('sa_field_rounds')
+        .upsert(
+          {
+            emp_no: p.empNo,
+            round_no: roundNo,
+            start_date: p.startDate,
+            end_date: p.endDate,
+            is_auto: false,
+            edited_by: actorName,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'emp_no,round_no' }
+        )
+        .select()
+    );
+    if (p.isActiveRound !== false) {
+      await saveEmployeeOvertimeRound({
+        empNo: p.empNo,
+        roundName: `${roundNo}차`,
+        startDate: p.startDate,
+        endDate: p.endDate,
+      });
+    }
+    await appendFieldLog(supabase, actorName, `${p.empName || p.empNo} ${roundNo}차 기간 저장 (${p.startDate}~${p.endDate})`);
+    return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
+  if (action === 'delete_round') {
+    const roundNo = Number(p.roundNo);
+    const res = await runFieldOp('sa_field_rounds', () =>
+      supabase.from('sa_field_rounds').delete().eq('emp_no', p.empNo).eq('round_no', roundNo)
+    );
+    await appendFieldLog(supabase, actorName, `${p.empName || p.empNo} 예약 ${roundNo}차 취소`);
+    return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
+  if (action === 'bulk_reserve_rounds') {
+    const items = Array.isArray(p.items) ? p.items : [];
+    const rows = items.map((it) => ({
+      emp_no: it.empNo,
+      round_no: Number(it.roundNo),
+      start_date: it.startDate,
+      end_date: it.endDate,
+      is_auto: false,
+      edited_by: actorName,
+      updated_at: new Date().toISOString(),
+    }));
+    const res = await runFieldOp('sa_field_rounds', () =>
+      supabase.from('sa_field_rounds').upsert(rows, { onConflict: 'emp_no,round_no' }).select()
+    );
+    await appendFieldLog(supabase, actorName, `${items.length}명 다음 차수 일괄 예약`);
+    return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
+  if (action === 'save_adj_request') {
+    const id = p.id || `ar_${Date.now()}`;
+    const res = await runFieldOp('sa_field_adj_requests', () =>
+      supabase
+        .from('sa_field_adj_requests')
+        .upsert(
+          {
+            id,
+            emp_no: p.empNo,
+            work_date: p.workDate,
+            slot: p.slot || 'pm',
+            hours: Number(p.hours),
+            reason: p.reason || '',
+            status: p.status || 'pending',
+            cancel_reason: p.cancelReason || null,
+            cancel_at: p.cancelAt || null,
+            decided_by: p.by || null,
+            decided_at: p.status === 'approved' || p.status === 'rejected' ? new Date().toISOString() : null,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'id' }
+        )
+        .select()
+    );
+    await appendFieldLog(supabase, actorName, `${p.empName || p.empNo} ${p.workDate} 근무조정 (-${p.hours}h) ${p.status}`);
+    return { success: true, id, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
+  if (action === 'bulk_approve_adj') {
+    const ids = Array.isArray(p.ids) ? p.ids : [];
+    const cancelIds = Array.isArray(p.cancelIds) ? p.cancelIds : [];
+    let res = { ok: true };
+    if (ids.length) {
+      res = await runFieldOp('sa_field_adj_requests', () =>
+        supabase
+          .from('sa_field_adj_requests')
+          .update({ status: 'approved', decided_by: actorName, decided_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+          .in('id', ids)
+      );
+    }
+    if (cancelIds.length) {
+      const r2 = await runFieldOp('sa_field_adj_requests', () =>
+        supabase
+          .from('sa_field_adj_requests')
+          .update({ status: 'cancelled', decided_by: actorName, decided_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+          .in('id', cancelIds)
+      );
+      if (!r2.ok) res = r2;
+    }
+    await appendFieldLog(supabase, actorName, `대기 근무조정·취소 일괄 승인 (${ids.length + cancelIds.length}건)`);
+    return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
+  if (action === 'save_memo') {
+    const res = p.memo
+      ? await runFieldOp('sa_field_memos', () =>
+          supabase
+            .from('sa_field_memos')
+            .upsert(
+              { emp_no: p.empNo, work_date: p.workDate, memo: p.memo, updated_by: actorName, updated_at: new Date().toISOString() },
+              { onConflict: 'emp_no,work_date' }
+            )
+            .select()
+        )
+      : await runFieldOp('sa_field_memos', () =>
+          supabase.from('sa_field_memos').delete().eq('emp_no', p.empNo).eq('work_date', p.workDate)
+        );
+    await appendFieldLog(supabase, actorName, `${p.empName || p.empNo} ${p.workDate} 메모 ${p.memo ? '저장' : '삭제'}`);
+    return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
+  if (action === 'save_team_day') {
+    const teamName = normalizeTeamKey(p.teamId);
+    const hasData = Boolean(String(p.sch || '').trim() || String(p.note || '').trim());
+    const res = hasData
+      ? await runFieldOp('sa_field_team_days', () =>
+          supabase
+            .from('sa_field_team_days')
+            .upsert(
+              {
+                team_name: teamName,
+                work_date: p.workDate,
+                schedule_text: p.sch || '',
+                note: p.note || '',
+                updated_by: actorName,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: 'team_name,work_date' }
+            )
+            .select()
+        )
+      : await runFieldOp('sa_field_team_days', () =>
+          supabase.from('sa_field_team_days').delete().eq('team_name', teamName).eq('work_date', p.workDate)
+        );
+    await appendFieldLog(supabase, actorName, `${teamName} ${p.workDate} 팀 일정 ${hasData ? '저장' : '삭제'}`);
+    return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
+  if (action === 'save_notice') {
+    const id = p.id || `nt_${Date.now()}`;
+    const res = await runFieldOp('sa_field_notices', () =>
+      supabase
+        .from('sa_field_notices')
+        .upsert(
+          {
+            id,
+            team_name: p.teamId === 'all' ? 'all' : normalizeTeamKey(p.teamId),
+            pinned: Boolean(p.pinned),
+            title: p.title,
+            content: p.content,
+            author_emp_no: session.empNo || '',
+            author_name: actorName,
+            author_role: session.rank || (session.isAdmin ? '관리자' : '팀장'),
+            created_at: p.createdAt || getKstDateKey(),
+            updated_at: p.id ? getKstDateKey() : null,
+          },
+          { onConflict: 'id' }
+        )
+        .select()
+    );
+    await appendFieldLog(supabase, actorName, `공지 ${p.id ? '수정' : '등록'}: ${p.title}`);
+    return { success: true, id, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
+  if (action === 'delete_notice') {
+    const res = await runFieldOp('sa_field_notices', () => supabase.from('sa_field_notices').delete().eq('id', p.id));
+    await appendFieldLog(supabase, actorName, `공지 삭제: ${p.title || p.id}`);
+    return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
+  if (action === 'save_period_schedule') {
+    const id = p.id || `ps_${Date.now()}`;
+    const res = await runFieldOp('sa_field_period_schedules', () =>
+      supabase
+        .from('sa_field_period_schedules')
+        .insert({
+          id,
+          target_type: p.targetType,
+          target_id: p.targetId,
+          start_date: p.start,
+          end_date: p.end || null,
+          in_time: p.inTime,
+          out_time: p.outTime,
+          weekdays_only: p.weekdaysOnly !== false,
+          reason: p.reason || '',
+          created_by: session.userId,
+        })
+        .select()
+    );
+    await appendFieldLog(supabase, actorName, `기간 근무일정 등록 (${p.inTime}~${p.outTime})`);
+    return { success: true, id, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
+  if (action === 'delete_period_schedule') {
+    const res = await runFieldOp('sa_field_period_schedules', () =>
+      supabase.from('sa_field_period_schedules').delete().eq('id', p.id)
+    );
+    await appendFieldLog(supabase, actorName, '기간 근무일정 삭제');
+    return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
+  if (action === 'add_project' || action === 'toggle_project') {
+    if (action === 'add_project') {
+      const id = `pj_${Date.now()}`;
+      const res = await runFieldOp('sa_field_projects', () =>
+        supabase.from('sa_field_projects').insert({ id, name: p.name, color: p.color || '#5B88D6', is_active: true }).select()
+      );
+      await appendFieldLog(supabase, actorName, `프로젝트 추가: ${p.name}`);
+      return { success: true, id, fallbackLocal: !res.ok, missingTable: res.missingTable };
+    }
+    const res = await runFieldOp('sa_field_projects', () =>
+      supabase.from('sa_field_projects').update({ is_active: Boolean(p.active), updated_at: new Date().toISOString() }).eq('id', p.id)
+    );
+    return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
+  if (action === 'save_custom_holiday') {
+    const res = await runFieldOp('sa_field_custom_holidays', () =>
+      supabase
+        .from('sa_field_custom_holidays')
+        .upsert({ holiday_date: p.date, name: p.name, created_by: actorName }, { onConflict: 'holiday_date' })
+        .select()
+    );
+    await appendFieldLog(supabase, actorName, `회사 휴무일 추가: ${p.date} (${p.name})`);
+    return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
+  if (action === 'delete_custom_holiday') {
+    const res = await runFieldOp('sa_field_custom_holidays', () =>
+      supabase.from('sa_field_custom_holidays').delete().eq('holiday_date', p.date)
+    );
+    return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
+  if (action === 'move_members') {
+    const moves = Array.isArray(p.moves) ? p.moves : [];
+    const rows = moves.map((mv) => ({
+      emp_no: mv.empNo,
+      team_name: normalizeTeamKey(mv.teamId),
+      project_id: mv.projectId || null,
+      emp_type: mv.empType || '정규직',
+      join_date: mv.joinDate || null,
+      leave_date: mv.leaveDate || null,
+      from_date: mv.from,
+      to_date: mv.to || null,
+      created_by: session.userId,
+    }));
+    const res = await runFieldOp('sa_field_member_assignments', () =>
+      supabase.from('sa_field_member_assignments').insert(rows).select()
+    );
+    await appendFieldLog(supabase, actorName, `${moves.length}명 팀·프로젝트 구간 이동`);
+    return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
+  if (action === 'save_settings') {
+    const res = await runFieldOp('sa_field_settings', () =>
+      supabase
+        .from('sa_field_settings')
+        .upsert(
+          {
+            key: 'default',
+            ot_break_rule: p.otBreakRule || 'none',
+            approval_mode: p.approvalMode || 'leader',
+            warn_days: Number(p.warnDays || 20),
+            hi_hours: Number(p.hiHours || 20),
+            default_round_months: Number(p.defaultRoundMonths || 3),
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'key' }
+        )
+        .select()
+    );
+    return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
+  throw new Error(`지원하지 않는 작업입니다: ${action}`);
+}
