@@ -502,9 +502,7 @@ export function MyAttendanceView({
               <div className="fa-progress-track">
                 <div className="fa-progress-fill" style={{ width: `${pct}%` }} />
               </div>
-              <div className="fa-kpi-sub">
-                발생 +{fh(rs.ot)}h · 사용 -{fh(rs.used)}h{rs.pending ? ` · 대기 -${fh(rs.pending)}h` : ''}
-              </div>
+              {rs.pending > 0 && <div className="fa-kpi-sub">승인 대기 -{fh(rs.pending)}h</div>}
               <div className="fa-kpi-sub">
                 {nxt ? (
                   <>
