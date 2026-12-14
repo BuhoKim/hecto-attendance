@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import { getAdminClient } from './supabaseClient';
 import { isAdminRole, isLeaderOrExecutivePosition } from './roleUtils';
+import { isFieldDirector } from './externalDepartments';
 import { selectEmployeesWithOptionalPosition } from './employeePositionSync';
 import { AUTH_MODE_COOKIE, MASTER_LOGIN_EMAIL, verifyAuthModeCookie } from './authMode';
 
@@ -134,6 +135,7 @@ export async function verifySession(request) {
     email: authUser.email || employee?.email || '',
     isAdmin,
     isGlobalAdmin: isMaster,
+    isFieldDirector: !isMaster && isFieldDirector(employee),
     isLeader: isAdmin || isLeaderOrExecutivePosition(resolvedPosition),
     position: resolvedPosition,
     team: employee?.dept || (isMaster ? '시스템 관리' : ''),

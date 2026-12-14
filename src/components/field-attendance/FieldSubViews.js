@@ -6,6 +6,7 @@ import {
   WEEKDAY_LABELS,
   addDays,
   calcDayForMember,
+  canManageFieldMember,
   curRound,
   diffDays,
   dow,
@@ -1420,24 +1421,31 @@ export function OvertimeView({
         })
         .filter((x) => x && x.left <= (db.settings?.warnDays ?? 20) && x.st.bal !== 0);
 
-  const actorTeam = normalizeTeamKey(segAt(actor, today)?.teamId || actor.dept || '');
+  const canReview = (request) => {
+    const member = (db.members || []).find((m) => m.id === request.empId);
+    return canManageFieldMember(actor, member, today) &&
+      (otTeam === 'all' || normalizeTeamKey(segAt(member, today)?.teamId || member.dept) === otTeam);
+  };
   const pAdj = (db.adjRequests || []).filter(
-    (a) =>
-      (a.status === 'pending' || a.status === 'cancel_pending') &&
-      (actor.role === 'admin' ||
-        normalizeTeamKey(segAt((db.members || []).find((x) => x.id === a.empId), today)?.teamId) === actorTeam)
+    (a) => (a.status === 'pending' || a.status === 'cancel_pending') && canReview(a)
   );
   const pApp = (db.appeals || []).filter(
-    (a) =>
-      a.status === 'pending' &&
-      (actor.role === 'admin' ||
-        normalizeTeamKey(segAt((db.members || []).find((x) => x.id === a.empId), today)?.teamId) === actorTeam)
+    (a) => a.status === 'pending' && canReview(a)
   );
 
   const projOf = (pid) => (db.projects || []).find((p) => p.id === pid);
 
   return (
     <>
+      {isLead && (
+        <label className="fa-small" style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+          승인 및 차수 관리 대상
+          <select className="fa-select" value={otTeam} onChange={(e) => onChangeOtTeam(e.target.value)}>
+            <option value="all">전체 팀</option>
+            {db.teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </label>
+      )}
       {isLead ? (
         <LeadExpiryBanner
           db={db}
@@ -1473,7 +1481,7 @@ export function OvertimeView({
               </div>
               {pAdj.length > 0 && (
                 <button type="button" className="fa-btn primary sm" onClick={() => onBulkApproveAdj(pAdj)}>
-                  전체 1클릭 일괄 승인
+                  {otTeam === 'all' ? '전체 팀' : otTeam} {pAdj.length}건 일괄 승인
                 </button>
               )}
             </div>
@@ -1503,6 +1511,7 @@ export function OvertimeView({
                           <tr key={a.id}>
                             <td className="m-head" data-label="이름">
                               <b>{m?.name || a.empId}</b>
+                              <small className="fa-mute"> · {segAt(m, today)?.teamId || m?.dept}</small>
                             </td>
                             <td className="fa-nw" data-label="날짜">
                               {a.date}
@@ -1530,6 +1539,7 @@ export function OvertimeView({
                         <tr key={a.id}>
                           <td className="m-head" data-label="이름">
                             <b>{m?.name || a.empId}</b>
+                            <small className="fa-mute"> · {segAt(m, today)?.teamId || m?.dept}</small>
                           </td>
                           <td className="fa-nw" data-label="날짜">
                             {a.date}
@@ -1587,6 +1597,7 @@ export function OvertimeView({
                         <tr key={a.id}>
                           <td className="m-head" data-label="이름">
                             <b>{m?.name || a.empId}</b>
+                          <small className="fa-mute"> · {segAt(m, today)?.teamId || m?.dept}</small>
                           </td>
                           <td className="fa-nw" data-label="날짜">
                             {a.date}
@@ -1626,14 +1637,7 @@ export function OvertimeView({
           </div>
           {isLead && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <select className="fa-select" value={otTeam} onChange={(e) => onChangeOtTeam(e.target.value)}>
-                <option value="all">전체 팀</option>
-                {db.teams.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
+              {db.sessionUser?.isAdmin && <>
               <label className="fa-small fa-subt">
                 기본 차수{' '}
                 <select
@@ -1680,6 +1684,7 @@ export function OvertimeView({
               >
                 기준 저장
               </button>
+              </>}
               <button type="button" className="fa-btn primary sm" onClick={() => onOpenBulkRound(null)}>
                 일괄 다음 차수 예약
               </button>
@@ -1827,8 +1832,7 @@ export function AdminManageView({
     ['people', '인원 · 퇴사자 보존'],
     ['schedule', '기간 근무시간 (2순위)'],
     ['notice', '팀 공지'],
-    ['projhol', '프로젝트 · 공휴일'],
-    ['log', '변경 이력'],
+    ...(db.sessionUser?.isAdmin ? [['projhol', '프로젝트 · 공휴일'], ['log', '변경 이력']] : []),
   ];
 
   const actMembers = (db.members || []).filter((m) => m.id !== '__admin__');

@@ -18,6 +18,7 @@ import { normalizeEmpNoKey } from './dashboardUtils';
 import { buildFallbackHolidayMap } from './holidayFallback.mjs';
 import { isLeaderPosition, isExecutivePosition, isAdminRole } from './roleUtils';
 import { selectEmployeesWithOptionalPosition } from './employeePositionSync';
+import { isFieldDirector } from './externalDepartments';
 import { getLeaveMeta, getLeaveDisplayLabel } from './leaveRules';
 import {
   TWO_HOUR_LEAVE_CODES,
@@ -783,9 +784,7 @@ export async function loadFieldAttendancePayload(
     }
 
     const [empRes, employeeSchedules, fieldAssignments] = await Promise.all([
-      supabase
-        .from('sa_employees')
-        .select('emp_no, name, dept, status, is_active, hr_state_date'),
+      selectEmployeesWithOptionalPosition(supabase, 'emp_no, name, dept, status, is_active, hr_state_date'),
       fetchEmployeeSchedules(null),
       safeQuery(
         'sa_field_member_assignments',
@@ -1133,7 +1132,10 @@ export async function loadFieldAttendancePayload(
     msg: l.message || '',
   }));
 
+  // A supervisor can review all teams without occupying a row in any team.
+  const director = (empRes.data || []).find((e) => e.is_active && e.status !== 'resigned' && isFieldDirector(e));
   const payload = {
+    fieldDirector: director ? { id: String(director.emp_no).trim(), name: director.name, dept: director.dept } : null,
     today,
     selectedMonth,
     loadedMonths: monthsToFetch,
@@ -1363,7 +1365,7 @@ async function runFieldAttendanceAction(session, body) {
             status: p.status || 'pending',
             cancel_reason: p.cancelReason || null,
             cancel_at: p.cancelAt || null,
-            decided_by: p.by || null,
+            decided_by: ['approved', 'rejected', 'cancelled'].includes(p.status) ? actorName : null,
             decided_at: p.status === 'approved' || p.status === 'rejected' ? new Date().toISOString() : null,
             updated_at: new Date().toISOString(),
           },

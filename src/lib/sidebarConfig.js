@@ -13,6 +13,7 @@ import {
   User,
 } from 'lucide-react';
 import { canViewOvertimeMenu, canViewManualApprovalMenu, isExecutivePosition } from './overtimeRules';
+import { isFieldDirector } from './externalDepartments';
 
 const GENERAL_ITEMS = [
   { href: '/?tab=DASHBOARD', label: '대시보드', icon: LayoutDashboard, iconStyle: { color: 'var(--blue)' }, category: '일반' },
@@ -66,6 +67,8 @@ export function getMainSidebarItems({ isAdmin = false, isLeader = false, dept = 
 
   if (isAdmin) {
     items.push(...ADMIN_ITEMS);
+  } else if (isFieldDirector({ dept, position })) {
+    items.push({ ...ADMIN_ITEMS.find((item) => item.href === '/admin/field-attendance'), category: '부서' });
   }
 
   return items.filter(Boolean);

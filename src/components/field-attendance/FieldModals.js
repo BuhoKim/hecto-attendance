@@ -556,8 +556,11 @@ export function CancelAdjModal({ db, adj, member, today, onClose, onConfirmCance
 
 export function PeriodScheduleModal({ db, actor, activeTeamId, today, onClose, onSave }) {
   const isLead = actor.role === 'lead' || actor.role === 'admin';
-  const [targetType, setTargetType] = useState('member');
-  const [targetId, setTargetId] = useState(actor.id);
+  const activeMembers = (db.members || []).filter((m) => isActiveOn(m, today));
+  const defaultMember = activeMembers.find((m) => m.id === actor.id) ||
+    activeMembers.find((m) => segAt(m, today)?.teamId === activeTeamId) || activeMembers[0];
+  const [targetType, setTargetType] = useState(actor.isFieldDirector ? 'team' : 'member');
+  const [targetId, setTargetId] = useState(actor.isFieldDirector ? activeTeamId : defaultMember?.id || '');
   const [start, setStart] = useState(`${today.slice(0, 7)}-01`);
   const [end, setEnd] = useState(addDays(addMonths(`${today.slice(0, 7)}-01`, 1), -1));
   const [inTime, setInTime] = useState('09:00');
@@ -583,7 +586,7 @@ export function PeriodScheduleModal({ db, actor, activeTeamId, today, onClose, o
               onChange={(e) => {
                 const tp = e.target.value;
                 setTargetType(tp);
-                if (tp === 'member') setTargetId(actor.id);
+                if (tp === 'member') setTargetId(defaultMember?.id || '');
                 else if (tp === 'team') setTargetId(activeTeamId);
                 else setTargetId(activeProjects[0]?.id || '');
               }}
@@ -597,9 +600,7 @@ export function PeriodScheduleModal({ db, actor, activeTeamId, today, onClose, o
             세부 대상
             <select className="fa-select" value={targetId} onChange={(e) => setTargetId(e.target.value)}>
               {targetType === 'member' &&
-                (db.members || [])
-                  .filter((m) => isActiveOn(m, today))
-                  .map((m) => (
+                activeMembers.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.name} ({segAt(m, today)?.teamId || m.dept})
                     </option>

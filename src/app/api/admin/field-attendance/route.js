@@ -2,6 +2,8 @@ process.env.TZ = 'Asia/Seoul';
 
 import { NextResponse } from 'next/server';
 import { verifySession } from '@/lib/auth';
+import { getAdminClient } from '@/lib/supabaseClient';
+import { canOpenFieldAttendance, canRunDirectorAction, directorPayload, directorRoster } from '@/lib/fieldDirectorAccess';
 import { publicErrorMessage } from '@/lib/apiError.mjs';
 import {
   loadFieldAttendancePayload,
@@ -16,8 +18,8 @@ export async function GET(request) {
     if (!session) {
       return NextResponse.json({ error: '로그인이 필요합니다.' }, { status: 401 });
     }
-    if (!session.isAdmin) {
-      return NextResponse.json({ error: '관리자 메뉴 테스트 권한이 필요합니다.' }, { status: 403 });
+    if (!canOpenFieldAttendance(session)) {
+      return NextResponse.json({ error: '외부사업 근태 조회 권한이 없습니다.' }, { status: 403 });
     }
 
     const { searchParams } = new URL(request.url);
@@ -28,7 +30,10 @@ export async function GET(request) {
     const requestedMonths = monthsParam
       ? monthsParam.split(',').map((s) => s.trim()).filter(Boolean)
       : null;
-    const payload = await loadFieldAttendancePayload(month, { forceRefresh, scope, requestedMonths });
+    const [payload, roster] = await Promise.all([
+      loadFieldAttendancePayload(month, { forceRefresh, scope, requestedMonths }),
+      session.isAdmin ? null : directorRoster(getAdminClient()),
+    ]);
 
     return NextResponse.json(
       {
@@ -40,9 +45,10 @@ export async function GET(request) {
           position: session.position || '',
           dept: session.dept || session.team || '',
           isAdmin: !!session.isAdmin,
+          isFieldDirector: session.isFieldDirector === true,
           isLeader: !!session.isLeader,
         },
-        ...payload,
+        ...(roster ? directorPayload(payload, roster) : payload),
       },
       { headers: { 'Cache-Control': 'no-store, max-age=0' } }
     );
@@ -61,11 +67,17 @@ export async function POST(request) {
     if (!session) {
       return NextResponse.json({ error: '로그인이 필요합니다.' }, { status: 401 });
     }
-    if (!session.isAdmin) {
-      return NextResponse.json({ error: '관리자 메뉴 테스트 권한이 필요합니다.' }, { status: 403 });
+    if (!canOpenFieldAttendance(session)) {
+      return NextResponse.json({ error: '외부사업 근태 관리 권한이 없습니다.' }, { status: 403 });
     }
 
     const body = await request.json();
+    if (!session.isAdmin) {
+      const db = getAdminClient();
+      if (!await canRunDirectorAction(db, body, await directorRoster(db))) {
+        return NextResponse.json({ error: '외부사업 담당 범위를 벗어난 요청입니다.' }, { status: 403 });
+      }
+    }
     const result = await executeFieldAttendanceAction(session, body);
     return NextResponse.json(result);
   } catch (err) {

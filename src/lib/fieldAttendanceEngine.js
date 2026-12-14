@@ -2,7 +2,7 @@
  * 외부사업 근태·조정 포털 순수 계산 엔진 (서버·클라이언트 공용)
  */
 
-import { BUSINESS_MANAGEMENT_TEAMS, BUSINESS_DEVELOPMENT_TEAM } from './externalDepartments.js';
+import { BUSINESS_MANAGEMENT_TEAMS, BUSINESS_DEVELOPMENT_TEAM, isFieldDirector } from './externalDepartments.js';
 
 export const FIELD_TEAMS = [...BUSINESS_MANAGEMENT_TEAMS, BUSINESS_DEVELOPMENT_TEAM].map(
   (name) => ({ id: name, name })
@@ -68,7 +68,7 @@ export const isFieldTeamDept = (dept = '') => fieldTeamIds.has(compactTeamKey(de
  * Never pulls in non-external employees solely because they have legacy overtime round rows.
  */
 export const isExternalFieldEmployee = (emp, customAssigns = [], selectedMonth = '') => {
-  if (!emp) return false;
+  if (!emp || isFieldDirector(emp)) return false;
   if (isFieldTeamDept(emp.dept)) return true;
   const monthStart = /^\d{4}-\d{2}$/.test(String(selectedMonth || '')) ? `${selectedMonth}-01` : '';
   return (customAssigns || []).some((a) => {
@@ -499,14 +499,21 @@ export function roundStatsForMember(db, member, round, today) {
   return res;
 }
 
+export function canManageFieldMember(actor, member, today) {
+  if (!actor || !member || member.id === '__admin__') return false;
+  if (actor.role === 'admin' || (actor.role === 'lead' && actor.isFieldDirector)) return true;
+  const team = normalizeTeamKey(segAt(actor, today)?.teamId || actor.dept);
+  return actor.role === 'lead' && isFieldTeamDept(team) &&
+    normalizeTeamKey(segAt(member, today)?.teamId || member.dept) === team;
+}
+
 export function expiringForLead(db, actor, today, teamFilter = 'all') {
-  const actorTeam = normalizeTeamKey(segAt(actor, today)?.teamId || actor?.dept || '');
   return (db.members || [])
     .filter(
       (m) =>
         m.id !== '__admin__' &&
         isActiveOn(m, today) &&
-        (actor?.role === 'admin' || normalizeTeamKey(segAt(m, today)?.teamId) === actorTeam)
+        canManageFieldMember(actor, m, today)
     )
     .filter((m) => teamFilter === 'all' || normalizeTeamKey(segAt(m, today)?.teamId) === normalizeTeamKey(teamFilter))
     .map((m) => {

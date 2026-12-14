@@ -4,9 +4,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Calendar, Clock, RefreshCw, Sliders, Smartphone, Monitor, Users } from 'lucide-react';
 import EmployeeAdminShell from '../employees/EmployeeAdminShell';
 import './field-attendance.css';
+import { DIRECTOR_DEFAULT_TEAM } from '@/lib/externalDepartments';
 import {
   addDays,
   addMonths,
+  canManageFieldMember,
   curRound,
   expiringForLead,
   fh,
@@ -35,43 +37,7 @@ import {
 } from '@/components/field-attendance/FieldModals';
 
 const OVERLAY_STORAGE_KEY = 'hecto-field-attendance-local-overlay-v1';
-const SESSION_CACHE_KEY = 'hecto-field-attendance-cache-v4';
-const SESSION_CACHE_TTL_MS = 3 * 60 * 1000;
-
-function readSessionCache(monthKey) {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = sessionStorage.getItem(SESSION_CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || parsed.expiresAt < Date.now()) return null;
-    if (!parsed.data?.loadedMonths?.includes(monthKey)) return null;
-    return parsed.data;
-  } catch {
-    return null;
-  }
-}
-
-function writeSessionCache(data) {
-  if (typeof window === 'undefined' || !data) return;
-  try {
-    sessionStorage.setItem(
-      SESSION_CACHE_KEY,
-      JSON.stringify({ savedAt: Date.now(), expiresAt: Date.now() + SESSION_CACHE_TTL_MS, data })
-    );
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-function clearSessionCache() {
-  if (typeof window === 'undefined') return;
-  try {
-    sessionStorage.removeItem(SESSION_CACHE_KEY);
-  } catch {
-    // ignore
-  }
-}
+const DIRECTOR_VIEW = '__field_director__';
 
 function mergeEmpDateDict(prevDict = {}, nextDict = {}) {
   const out = { ...prevDict };
@@ -83,6 +49,11 @@ function mergeEmpDateDict(prevDict = {}, nextDict = {}) {
 
 function mergeServerPayloads(prev, incoming) {
   if (!prev) return incoming;
+  if (prev.sessionUser?.empNo !== incoming.sessionUser?.empNo ||
+      prev.sessionUser?.isAdmin !== incoming.sessionUser?.isAdmin ||
+      prev.sessionUser?.isFieldDirector !== incoming.sessionUser?.isFieldDirector) {
+    return incoming.isRestPatch ? null : incoming;
+  }
   const loadedMonths = Array.from(
     new Set([...(prev.loadedMonths || []), ...(incoming.loadedMonths || [])])
   ).sort();
@@ -263,37 +234,39 @@ export default function FieldAttendanceAdminPage() {
   const monthKey = `${ym[0]}-${String(ym[1]).padStart(2, '0')}`;
 
   const applyServerSnapshot = useCallback((snapshot) => {
+    const prior = rawServerRef.current?.sessionUser;
+    const user = snapshot?.sessionUser;
+    const changed = !prior || prior.empNo !== user?.empNo || prior.isAdmin !== user?.isAdmin ||
+      prior.isFieldDirector !== user?.isFieldDirector;
     rawServerRef.current = snapshot;
-    if (snapshot?.sessionUser) setSessionUser(snapshot.sessionUser);
-    const merged = mergeOverlay(snapshot);
+    setSessionUser(user || null);
+    const merged = user?.isAdmin ? mergeOverlay(snapshot) : snapshot;
     setDb(merged);
-    if (merged?.members?.length) {
+    if (changed) {
+      setActorId(user?.isFieldDirector ? DIRECTOR_VIEW : '__admin__');
+      setTab(user?.isFieldDirector ? 'team' : 'my');
+      setActiveTeamId(user?.isFieldDirector ? DIRECTOR_DEFAULT_TEAM : '사업관리 1팀');
+      setOtTeam('all');
+      setModal(null);
+      setSelIds([]);
+      setAdminTab('board');
+    } else if (merged?.members?.length) {
       setActiveTeamId((cur) => {
         const valid = (merged.teams || []).some((t) => t.id === cur);
         if (valid) return cur;
         return normalizeTeamKey(merged.members[0].dept || '사업관리 1팀');
       });
     }
-    writeSessionCache(snapshot);
   }, []);
 
   const fetchData = useCallback(
-    async (targetMonth, { force = false, background = false } = {}) => {
-      if (!force && !background && rawServerRef.current?.loadedMonths?.includes(targetMonth)) {
+    async (targetMonth, { force = false } = {}) => {
+      if (!force && rawServerRef.current?.loadedMonths?.includes(targetMonth)) {
         return;
       }
 
-      if (!force && !background && !rawServerRef.current) {
-        const cached = readSessionCache(targetMonth);
-        if (cached) {
-          applyServerSnapshot(cached);
-          setLoading(false);
-          background = true;
-        }
-      }
-
       const seq = ++fetchSeqRef.current;
-      if (!background && !rawServerRef.current) setLoading(true);
+      if (!rawServerRef.current) setLoading(true);
       setError('');
 
       try {
@@ -303,10 +276,11 @@ export default function FieldAttendanceAdminPage() {
           credentials: 'include',
         });
         const json = await res.json();
+        if (seq !== fetchSeqRef.current) return;
         if (!res.ok || !json.success) {
+          if (res.status === 401 || res.status === 403) applyServerSnapshot(null);
           throw new Error(json.error || '데이터를 불러오지 못했습니다.');
         }
-        if (seq !== fetchSeqRef.current) return;
 
         const baseSnapshot = force ? json : mergeServerPayloads(rawServerRef.current, json);
         applyServerSnapshot(baseSnapshot);
@@ -339,7 +313,7 @@ export default function FieldAttendanceAdminPage() {
           setHydratingHistory(false);
         }
       } catch (err) {
-        if (!background || !rawServerRef.current) {
+        if (seq === fetchSeqRef.current) {
           setError(err.message || '데이터 조회 중 오류가 발생했습니다.');
         }
       } finally {
@@ -401,6 +375,13 @@ export default function FieldAttendanceAdminPage() {
 
   const actor = useMemo(() => {
     if (!db) return null;
+    if (actorId === DIRECTOR_VIEW) {
+      const director = sessionUser?.isFieldDirector ? sessionUser : db.fieldDirector;
+      return director ? {
+        id: director.empNo || director.id, name: director.name, dept: director.dept,
+        role: 'lead', isFieldDirector: true, rank: '실장', assign: [],
+      } : null;
+    }
     if (actorId === '__admin__') {
       const own = sessionUser?.empNo ? (db.members || []).find((m) => m.id === sessionUser.empNo) : null;
       if (own) return { ...own, role: 'admin' };
@@ -434,17 +415,18 @@ export default function FieldAttendanceAdminPage() {
       if (!res.ok || !json.success) {
         throw new Error(json.error || '저장에 실패했습니다.');
       }
+      if (json.fallbackLocal && !rawServerRef.current?.sessionUser?.isAdmin) {
+        throw new Error('서버에 저장하지 못했습니다. 관리자에게 문의해 주세요.');
+      }
       if (json.fallbackLocal && typeof localFallbackFn === 'function') {
         const ov = readOverlay();
         localFallbackFn(ov, json);
         writeOverlay(ov);
         if (rawServerRef.current) {
-          clearSessionCache();
           setDb(mergeOverlay(rawServerRef.current));
           return json;
         }
       }
-      clearSessionCache();
       await fetchData(monthKey, { force: true });
       return json;
     },
@@ -933,9 +915,10 @@ export default function FieldAttendanceAdminPage() {
 
   const openBulkRoundModal = (preIds) => {
     if (!db || !actor) return;
-    const actorTeam = normalizeTeamKey(actor.dept || activeTeamId);
+    const teamFilter = tab === 'team' ? activeTeamId : tab === 'ot' ? otTeam : 'all';
     const candidates = (db.members || [])
-      .filter((m) => m.id !== '__admin__' && (actor.role === 'admin' || normalizeTeamKey(segAt(m, today)?.teamId || m.dept) === actorTeam))
+      .filter((m) => isActiveOn(m, today) && canManageFieldMember(actor, m, today))
+      .filter((m) => teamFilter === 'all' || normalizeTeamKey(segAt(m, today)?.teamId || m.dept) === teamFilter)
       .filter((m) => !nextRound(db.rounds, m.id, today))
       .map((m) => {
         const r = curRound(db.rounds, m.id, today);
@@ -955,7 +938,7 @@ export default function FieldAttendanceAdminPage() {
 
   const tabs = isLead
     ? [
-        ['my', '내 근태', Calendar],
+        ...(actor?.isFieldDirector ? [] : [['my', '내 근태', Calendar]]),
         ['team', '팀 근태', Users],
         ['ot', '초과시간', Clock, otBadgeCount],
         ['admin', '관리', Sliders],
@@ -983,9 +966,9 @@ export default function FieldAttendanceAdminPage() {
               <span>
                 {hydratingHistory
                   ? '이전 월 차수 합산 중...'
-                  : '일부 확장 항목 로컬 저장 중'}
+                  : sessionUser?.isAdmin ? '일부 확장 항목 로컬 저장 중' : '일부 항목은 저장이 제한됩니다'}
               </span>
-              {db?.missingFieldTables?.length > 0 && (
+              {sessionUser?.isAdmin && db?.missingFieldTables?.length > 0 && (
                 <button
                   type="button"
                   className="fa-btn sm"
@@ -999,7 +982,10 @@ export default function FieldAttendanceAdminPage() {
           )}
 
           <div className="fa-toolbar-actions">
-            {db && (
+            {db && !sessionUser?.isAdmin && sessionUser?.isFieldDirector && (
+              <span className="fa-badge blue">외부사업실장 · 전체 팀</span>
+            )}
+            {db && sessionUser?.isAdmin && (
               <select
                 className="fa-select"
                 aria-label="기준 계정 전환"
@@ -1007,7 +993,12 @@ export default function FieldAttendanceAdminPage() {
                 onChange={(e) => {
                   const nextId = e.target.value;
                   setActorId(nextId);
-                  if (nextId !== '__admin__') {
+                  setOtTeam('all');
+                  setSelIds([]);
+                  if (nextId === DIRECTOR_VIEW) {
+                    setTab('team');
+                    setActiveTeamId(DIRECTOR_DEFAULT_TEAM);
+                  } else if (nextId !== '__admin__') {
                     const m = (db.members || []).find((x) => x.id === nextId);
                     const teamId = normalizeTeamKey(segAt(m, today)?.teamId || m?.dept);
                     if (db.teams.some((team) => team.id === teamId)) setActiveTeamId(teamId);
@@ -1016,6 +1007,11 @@ export default function FieldAttendanceAdminPage() {
                 }}
               >
                 <option value="__admin__">{sessionUser?.name || '관리자'} (관리자 전체 뷰)</option>
+                {(db.fieldDirector || sessionUser?.isFieldDirector) && (
+                  <option value={DIRECTOR_VIEW}>
+                    {sessionUser?.isFieldDirector ? sessionUser.name : db.fieldDirector.name} (외부사업실장 · 전체 팀)
+                  </option>
+                )}
                 {(db.members || [])
                   .filter((m) => isActiveOn(m, today))
                   .map((m) => {
@@ -1029,7 +1025,7 @@ export default function FieldAttendanceAdminPage() {
               </select>
             )}
 
-            {isMob && (
+            {isMob && sessionUser?.isAdmin && (
               <button
                 type="button"
                 className={`fa-btn sm ${mobPolicyOpen ? 'primary' : ''}`}
@@ -1073,7 +1069,7 @@ export default function FieldAttendanceAdminPage() {
               ))}
             </div>
 
-            {(!isMob || mobPolicyOpen) && (
+            {sessionUser?.isAdmin && (!isMob || mobPolicyOpen) && (
               <div className="fa-policy-bar">
                 <span className="fa-badge purple">인사팀 협의 비교</span>
                 <label>

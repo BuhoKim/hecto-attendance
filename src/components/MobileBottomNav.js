@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import EmployeePhoto from './EmployeePhoto';
+import { isFieldDirector } from '../lib/externalDepartments';
 import { canViewOvertimeMenu, canViewManualApprovalMenu } from '../lib/overtimeRules';
 import {
   LayoutDashboard,
@@ -64,6 +65,7 @@ export default function MobileBottomNav({
     : visiblePrimary;
 
   const visibleMore = MOBILE_MORE_ITEMS.filter((item) => {
+    if (item.key === 'FIELD_ATTENDANCE') return isAdmin || isFieldDirector(profile);
     if (item.adminOnly && !isAdmin) return false;
     if (item.leaderOnly && !isAdmin && !isLeader) return false;
     const userDept = profile?.dept || profile?.team || '';
