@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   addDays,
   addMonths,
+  buildFieldMemberAssignments,
   calcDayForMember,
   curRound,
   expiringForLead,
+  isExternalFieldEmployee,
   nextRound,
   roundStatsForMember,
 } from './fieldAttendanceEngine.js';
@@ -150,4 +152,53 @@ test('roundStatsForMember handles leap-year and year-end boundaries with memoize
     roundStatsForMember(db, member, { no: 2, start: '2024-12-30', end: '2025-01-02' }, '2026-12-14'),
     yearEndStats
   );
+});
+
+test('isExternalFieldEmployee excludes non-external teams even when overtime round rows exist', () => {
+  assert.equal(isExternalFieldEmployee({ emp_no: '1001', dept: '사업관리1팀' }, [], '2026-12'), true);
+  assert.equal(isExternalFieldEmployee({ emp_no: '1002', dept: '사업개발팀' }, [], '2026-12'), true);
+  assert.equal(isExternalFieldEmployee({ emp_no: '1003', dept: 'QA 1팀' }, [], '2026-12'), false);
+  assert.equal(isExternalFieldEmployee({ emp_no: '1004', dept: '외부사업실' }, [], '2026-12'), false);
+  assert.equal(
+    isExternalFieldEmployee({ emp_no: '1005', dept: '개발팀' }, [{ team_name: '사업관리 2팀', to_date: null }], '2026-12'),
+    true
+  );
+  assert.equal(
+    isExternalFieldEmployee({ emp_no: '1006', dept: '개발팀' }, [{ team_name: '사업관리 2팀', to_date: '2026-11-30' }], '2026-12'),
+    false
+  );
+});
+
+test('expiringForLead includes real team leaders who also hold admin role', () => {
+  const db = baseDb();
+  db.members.push({
+    id: '20200001',
+    name: '김영우B',
+    role: 'admin',
+    dept: '사업관리 1팀',
+    joinDate: '2025-01-01',
+    leaveDate: null,
+    assign: [{ teamId: '사업관리 1팀', projectId: '', from: '2025-01-01', to: null }],
+  });
+  db.rounds['20200001'] = [{ no: 1, start: '2026-10-01', end: '2026-12-31', auto: false }];
+
+  const adminActor = { id: '__admin__', role: 'admin', dept: '사업관리 1팀' };
+  const exp = expiringForLead(db, adminActor, '2026-12-14');
+  assert.equal(exp.some((x) => x.m.id === '20200001'), true);
+});
+
+test('buildFieldMemberAssignments clamps prior open segments and preserves pre-move history', () => {
+  const segs = buildFieldMemberAssignments({
+    empDept: '사업관리 1팀',
+    customAssigns: [
+      { team_name: '사업관리 1팀', project_id: 'p1', from_date: '2026-11-01', to_date: null },
+      { team_name: '사업관리 2팀', project_id: 'p2', from_date: '2026-12-01', to_date: null },
+    ],
+    joinDate: '2025-01-01',
+  });
+  assert.deepEqual(segs, [
+    { teamId: '사업관리 1팀', projectId: '', from: '2025-01-01', to: '2026-10-31' },
+    { teamId: '사업관리 1팀', projectId: 'p1', from: '2026-11-01', to: '2026-11-30' },
+    { teamId: '사업관리 2팀', projectId: 'p2', from: '2026-12-01', to: null },
+  ]);
 });

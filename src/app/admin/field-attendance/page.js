@@ -10,8 +10,10 @@ import {
   curRound,
   expiringForLead,
   fh,
+  isActiveOn,
   nextRound,
   normalizeTeamKey,
+  segAt,
 } from '@/lib/fieldAttendanceEngine';
 import {
   MyAttendanceView,
@@ -33,7 +35,7 @@ import {
 } from '@/components/field-attendance/FieldModals';
 
 const OVERLAY_STORAGE_KEY = 'hecto-field-attendance-local-overlay-v1';
-const SESSION_CACHE_KEY = 'hecto-field-attendance-cache-v2';
+const SESSION_CACHE_KEY = 'hecto-field-attendance-cache-v3';
 const SESSION_CACHE_TTL_MS = 3 * 60 * 1000;
 
 function readSessionCache(monthKey) {
@@ -933,7 +935,7 @@ export default function FieldAttendanceAdminPage() {
     if (!db || !actor) return;
     const actorTeam = normalizeTeamKey(actor.dept || activeTeamId);
     const candidates = (db.members || [])
-      .filter((m) => m.role !== 'admin' && (actor.role === 'admin' || normalizeTeamKey(m.dept) === actorTeam))
+      .filter((m) => m.id !== '__admin__' && (actor.role === 'admin' || normalizeTeamKey(segAt(m, today)?.teamId || m.dept) === actorTeam))
       .filter((m) => !nextRound(db.rounds, m.id, today))
       .map((m) => {
         const r = curRound(db.rounds, m.id, today);
@@ -1012,11 +1014,16 @@ export default function FieldAttendanceAdminPage() {
                 }}
               >
                 <option value="__admin__">{sessionUser?.name || '관리자'} (관리자 전체 뷰)</option>
-                {(db.members || []).map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ({m.dept}{m.empType && m.empType !== '정규직' && m.empType !== '팀원' ? ` · ${m.empType}` : ''})
-                  </option>
-                ))}
+                {(db.members || [])
+                  .filter((m) => isActiveOn(m, today))
+                  .map((m) => {
+                    const curTeam = segAt(m, today)?.teamId || m.dept;
+                    return (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({curTeam}{m.empType && m.empType !== '정규직' && m.empType !== '팀원' ? ` · ${m.empType}` : ''})
+                      </option>
+                    );
+                  })}
               </select>
             )}
 

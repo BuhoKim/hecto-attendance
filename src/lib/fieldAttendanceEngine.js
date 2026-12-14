@@ -64,6 +64,72 @@ export const normalizeTeamKey = (value = '') => {
   return String(value || '').trim();
 };
 
+const FIELD_TEAM_ID_SET = new Set(FIELD_TEAMS.map((t) => t.id));
+
+/** Return true when the department belongs to one of the external business teams. */
+export const isFieldTeamDept = (dept = '') => FIELD_TEAM_ID_SET.has(normalizeTeamKey(dept));
+
+/**
+ * Determine whether an employee belongs in the external business portal roster.
+ * Never pulls in non-external employees solely because they have legacy overtime round rows.
+ */
+export const isExternalFieldEmployee = (emp, customAssigns = [], selectedMonth = '') => {
+  if (!emp) return false;
+  if (isFieldTeamDept(emp.dept)) return true;
+  const monthStart = /^\d{4}-\d{2}$/.test(String(selectedMonth || '')) ? `${selectedMonth}-01` : '';
+  return (customAssigns || []).some((a) => {
+    const teamName = a?.team_name ?? a?.teamId ?? '';
+    if (!isFieldTeamDept(teamName)) return false;
+    const toDate = a?.to_date ?? a?.to ?? '';
+    if (!toDate || !monthStart) return true;
+    return String(toDate).slice(0, 10) >= monthStart;
+  });
+};
+
+/**
+ * Build non-overlapping team/project assignment segments while preserving pre-move team history.
+ */
+export const buildFieldMemberAssignments = ({
+  empDept = '',
+  customAssigns = [],
+  joinDate = '2025-01-01',
+  leaveDate = null,
+}) => {
+  const baseTeamId = normalizeTeamKey(empDept || '사업관리 1팀');
+  if (!customAssigns.length) {
+    return [{ teamId: baseTeamId, projectId: '', from: joinDate, to: leaveDate }];
+  }
+
+  const sorted = customAssigns
+    .slice()
+    .sort((a, b) => String(a.from_date || a.from || '').localeCompare(String(b.from_date || b.from || '')));
+
+  const segments = sorted.map((a) => ({
+    teamId: normalizeTeamKey(a.team_name || a.teamId || baseTeamId),
+    projectId: a.project_id || a.projectId || '',
+    from: String(a.from_date || a.from || joinDate).slice(0, 10),
+    to: a.to_date || a.to ? String(a.to_date || a.to).slice(0, 10) : null,
+  }));
+
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    const nextFrom = segments[i + 1].from;
+    if ((!segments[i].to || segments[i].to >= nextFrom) && nextFrom > segments[i].from) {
+      segments[i].to = addDays(nextFrom, -1);
+    }
+  }
+
+  if (isFieldTeamDept(empDept) && segments[0].from > joinDate) {
+    segments.unshift({
+      teamId: baseTeamId,
+      projectId: '',
+      from: joinDate,
+      to: addDays(segments[0].from, -1),
+    });
+  }
+
+  return segments;
+};
+
 export const roundStatus = (r, today) => {
   if (!r) return 'ended';
   if (r.end < today) return 'ended';
@@ -444,7 +510,7 @@ export function expiringForLead(db, actor, today, teamFilter = 'all') {
   return (db.members || [])
     .filter(
       (m) =>
-        m.role !== 'admin' &&
+        m.id !== '__admin__' &&
         isActiveOn(m, today) &&
         (actor?.role === 'admin' || normalizeTeamKey(segAt(m, today)?.teamId) === actorTeam)
     )

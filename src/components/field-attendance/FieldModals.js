@@ -11,6 +11,7 @@ import {
   fh,
   getDayKind,
   getHolidayNameFromMaps,
+  isActiveOn,
   nextRound,
   pad2,
   roundMonthsLabel,
@@ -596,11 +597,13 @@ export function PeriodScheduleModal({ db, actor, activeTeamId, today, onClose, o
             세부 대상
             <select className="fa-select" value={targetId} onChange={(e) => setTargetId(e.target.value)}>
               {targetType === 'member' &&
-                (db.members || []).map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ({m.dept})
-                  </option>
-                ))}
+                (db.members || [])
+                  .filter((m) => isActiveOn(m, today))
+                  .map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({segAt(m, today)?.teamId || m.dept})
+                    </option>
+                  ))}
               {targetType === 'team' &&
                 (db.teams || []).map((t) => (
                   <option key={t.id} value={t.id}>

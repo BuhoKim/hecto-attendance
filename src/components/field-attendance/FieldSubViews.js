@@ -874,7 +874,7 @@ export function TeamAttendanceView({
   const isLead = actor.role === 'lead' || actor.role === 'admin';
   const rows = (db.members || []).filter(
     (x) =>
-      x.role !== 'admin' &&
+      x.id !== '__admin__' &&
       (!x.joinDate || x.joinDate <= l) &&
       (!x.leaveDate || x.leaveDate >= f) &&
       (x.assign || []).some((s) => normalizeTeamKey(s.teamId) === normalizeTeamKey(activeTeamId) && (!s.from || s.from <= l) && (!s.to || s.to >= f))
@@ -1405,7 +1405,7 @@ export function OvertimeView({
   const [warnDays, setWarnDays] = useState(db.settings?.warnDays ?? 20);
   const [hiHours, setHiHours] = useState(db.settings?.hiHours ?? 20);
 
-  let list = (db.members || []).filter((m) => m.role !== 'admin' && isActiveOn(m, today));
+  let list = (db.members || []).filter((m) => m.id !== '__admin__' && isActiveOn(m, today));
   if (!isLead) list = list.filter((m) => m.id === actor.id);
   else if (otTeam !== 'all') list = list.filter((m) => normalizeTeamKey(segAt(m, today)?.teamId) === normalizeTeamKey(otTeam));
 
@@ -1831,7 +1831,7 @@ export function AdminManageView({
     ['log', '변경 이력'],
   ];
 
-  const actMembers = (db.members || []).filter((m) => m.role !== 'admin');
+  const actMembers = (db.members || []).filter((m) => m.id !== '__admin__');
   const projOf = (pid) => (db.projects || []).find((p) => p.id === pid);
 
   const cols = db.teams

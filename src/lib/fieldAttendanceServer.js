@@ -14,7 +14,7 @@ import {
 } from './supabaseDb';
 import { clearAttendanceCache } from './attendanceCache';
 import { getKstDateKey, getKstDateTimeKey, getKstMonthKey, shiftKstDateKey } from './kstDate';
-import { isExternalBusinessDept, normalizeEmpNoKey } from './dashboardUtils';
+import { normalizeEmpNoKey } from './dashboardUtils';
 import { buildFallbackHolidayMap } from './holidayFallback.mjs';
 import { isLeaderPosition, isExecutivePosition, isAdminRole } from './roleUtils';
 import { selectEmployeesWithOptionalPosition } from './employeePositionSync';
@@ -40,6 +40,8 @@ import {
   FIELD_TEAMS,
   addDays,
   addMonths,
+  buildFieldMemberAssignments,
+  isExternalFieldEmployee,
   normalizeTeamKey,
 } from './fieldAttendanceEngine';
 
@@ -780,26 +782,30 @@ export async function loadFieldAttendancePayload(
       };
     }
 
-    const [empRes, profileRes, baseOvertimeRounds, employeeSchedules, fieldAssignments] = await Promise.all([
+    const [empRes, employeeSchedules, fieldAssignments] = await Promise.all([
       supabase
         .from('sa_employees')
         .select('emp_no, name, dept, status, is_active, hr_state_date'),
-      supabase
-        .from('sa_profiles')
-        .select('id, emp_no, rank, position, is_admin'),
-      fetchEmployeeOvertimeRounds(null),
       fetchEmployeeSchedules(null),
-      safeQuery('sa_field_member_assignments', supabase.from('sa_field_member_assignments').select('emp_no'), missingSet),
+      safeQuery(
+        'sa_field_member_assignments',
+        supabase.from('sa_field_member_assignments').select('emp_no, team_name, from_date, to_date'),
+        missingSet
+      ),
     ]);
 
     if (empRes.error) throw empRes.error;
-    if (profileRes.error) throw profileRes.error;
 
-    const roundEmpSet = new Set((baseOvertimeRounds || []).map((r) => normalizeEmpNoKey(r.emp_no)));
-    const assignEmpSet = new Set((fieldAssignments || []).map((row) => normalizeEmpNoKey(row.emp_no)));
+    const assignByEmp = new Map();
+    (fieldAssignments || []).forEach((row) => {
+      const key = normalizeEmpNoKey(row.emp_no);
+      if (!key) return;
+      if (!assignByEmp.has(key)) assignByEmp.set(key, []);
+      assignByEmp.get(key).push(row);
+    });
     const rawExternalEmps = (empRes.data || []).filter((emp) => {
       const empKey = normalizeEmpNoKey(emp.emp_no);
-      return isExternalBusinessDept(emp.dept) || roundEmpSet.has(empKey) || assignEmpSet.has(empKey);
+      return isExternalFieldEmployee(emp, assignByEmp.get(empKey), selectedMonth);
     });
     const targetEmpNos = rawExternalEmps.map((e) => String(e.emp_no).trim()).filter(Boolean);
     const empNameByKey = new Map(rawExternalEmps.map((e) => [normalizeEmpNoKey(e.emp_no), e.name || '']));
@@ -888,7 +894,6 @@ export async function loadFieldAttendancePayload(
     if (key) profileByEmpNo.set(key, p);
   });
 
-  const roundEmpSet = new Set((baseOvertimeRounds || []).map((r) => normalizeEmpNoKey(r.emp_no)));
   const assignByEmp = new Map();
   (fieldAssignments || []).forEach((row) => {
     const key = normalizeEmpNoKey(row.emp_no);
@@ -898,7 +903,7 @@ export async function loadFieldAttendancePayload(
 
   const rawExternalEmps = (empRes.data || []).filter((emp) => {
     const empKey = normalizeEmpNoKey(emp.emp_no);
-    return isExternalBusinessDept(emp.dept) || roundEmpSet.has(empKey) || assignByEmp.has(empKey);
+    return isExternalFieldEmployee(emp, assignByEmp.get(empKey), selectedMonth);
   });
 
   const targetEmpNos = rawExternalEmps.map((e) => String(e.emp_no).trim()).filter(Boolean);
@@ -999,14 +1004,12 @@ export async function loadFieldAttendancePayload(
       ? String(customAssigns[0].join_date).slice(0, 10)
       : '2025-01-01';
 
-    const assign = customAssigns.length
-      ? customAssigns.map((a) => ({
-          teamId: normalizeTeamKey(a.team_name || teamId),
-          projectId: a.project_id || '',
-          from: String(a.from_date).slice(0, 10),
-          to: a.to_date ? String(a.to_date).slice(0, 10) : null,
-        }))
-      : [{ teamId, projectId: '', from: joinDate, to: leaveDate }];
+    const assign = buildFieldMemberAssignments({
+      empDept: emp.dept || teamId,
+      customAssigns,
+      joinDate,
+      leaveDate,
+    });
 
     const baseStart = baseSch.start && !(baseSch.start === '08:00' && (!baseSch.end || baseSch.end === '17:00'))
       ? baseSch.start
@@ -1540,20 +1543,30 @@ async function runFieldAttendanceAction(session, body) {
 
   if (action === 'move_members') {
     const moves = Array.isArray(p.moves) ? p.moves : [];
-    const rows = moves.map((mv) => ({
-      emp_no: mv.empNo,
-      team_name: normalizeTeamKey(mv.teamId),
-      project_id: mv.projectId || null,
-      emp_type: mv.empType || '정규직',
-      join_date: mv.joinDate || null,
-      leave_date: mv.leaveDate || null,
-      from_date: mv.from,
-      to_date: mv.to || null,
-      created_by: session.userId,
-    }));
-    const res = await runFieldOp('sa_field_member_assignments', () =>
-      supabase.from('sa_field_member_assignments').insert(rows).select()
-    );
+    const res = await runFieldOp('sa_field_member_assignments', async () => {
+      for (const mv of moves) {
+        if (mv.empNo && mv.from) {
+          await supabase
+            .from('sa_field_member_assignments')
+            .update({ to_date: addDays(String(mv.from).slice(0, 10), -1) })
+            .eq('emp_no', mv.empNo)
+            .is('to_date', null)
+            .lt('from_date', String(mv.from).slice(0, 10));
+        }
+      }
+      const rows = moves.map((mv) => ({
+        emp_no: mv.empNo,
+        team_name: normalizeTeamKey(mv.teamId),
+        project_id: mv.projectId || null,
+        emp_type: mv.empType || '정규직',
+        join_date: mv.joinDate || null,
+        leave_date: mv.leaveDate || null,
+        from_date: mv.from,
+        to_date: mv.to || null,
+        created_by: session.userId,
+      }));
+      return supabase.from('sa_field_member_assignments').insert(rows).select();
+    });
     await appendFieldLog(supabase, actorName, `${moves.length}명 팀·프로젝트 구간 이동`);
     return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
   }
