@@ -801,6 +801,34 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
   color: var(--red);
 }
 
+/* Tint the row behind weekend, holiday and warning cells. Keep the frozen name opaque. */
+.fa-team-grid .fa-self-row {
+  --self-tint: rgba(91, 136, 214, 0.17);
+  background-color: var(--self-tint);
+}
+.fa-team-grid .fa-self-row > .nm,
+.fa-team-grid .fa-self-row > .sum {
+  background-image: linear-gradient(var(--self-tint), var(--self-tint));
+}
+.fa-team-grid .fa-self-row > .nm {
+  box-shadow: inset 3px 0 var(--blue);
+  color: var(--text-1);
+  white-space: normal;
+  word-break: keep-all;
+}
+.fa-self-tag {
+  display: inline-block;
+  margin: 0 3px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #375fa6;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.45;
+  vertical-align: middle;
+}
+
 .fa-team-grid.is-week thead th { height: 50px; padding: 10px 12px; font-size: 12.5px; }
 .fa-team-grid.is-week tbody th, .fa-team-grid.is-week tbody td {
   height: 88px;

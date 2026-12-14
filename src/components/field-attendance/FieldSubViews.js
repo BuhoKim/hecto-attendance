@@ -837,6 +837,30 @@ export function MyAttendanceView({
   );
 }
 
+function TeamMemberRow({ emp, project, isSelf, children }) {
+  return (
+    <tr className={isSelf ? 'fa-self-row' : undefined}>
+      <th className="nm" scope="row">
+        <b>{emp.name}</b>{' '}
+        {isSelf && <span className="fa-self-tag">나</span>}
+        {renderEmpTypeBadge(emp.empType)}
+        {emp.leaveDate && (
+          <span className="fa-badge red" style={{ fontSize: 10, padding: '1px 5px', marginLeft: 3 }}>
+            퇴사보존
+          </span>
+        )}
+        {project && (
+          <>
+            <br />
+            <span className="fa-pj" style={{ '--c': project.color }}>{project.name}</span>
+          </>
+        )}
+      </th>
+      {children}
+    </tr>
+  );
+}
+
 export function TeamAttendanceView({
   db,
   actor,
@@ -880,6 +904,21 @@ export function TeamAttendanceView({
       (!x.leaveDate || x.leaveDate >= f) &&
       (x.assign || []).some((s) => normalizeTeamKey(s.teamId) === normalizeTeamKey(activeTeamId) && (!s.from || s.from <= l) && (!s.to || s.to >= f))
   );
+
+  const gridRef = React.useRef(null);
+  const ownIndex = rows.findIndex((emp) => emp.id === actor.id);
+  React.useLayoutEffect(() => {
+    const grid = gridRef.current;
+    const row = grid?.querySelector('.fa-self-row');
+    if (!row) return;
+    // Only scroll inside the grid and leave an already visible row in place.
+    const headerBottom = grid.querySelector('thead').getBoundingClientRect().bottom;
+    const gridBottom = grid.getBoundingClientRect().top + grid.clientTop + grid.clientHeight;
+    const bounds = row.getBoundingClientRect();
+    if (bounds.top < headerBottom || bounds.bottom > gridBottom) {
+      grid.scrollTop += (bounds.top + bounds.bottom - headerBottom - gridBottom) / 2;
+    }
+  }, [actor.id, ownIndex, activeTeamId, teamMode, y, m, isMob]);
 
   const projOf = (pid) => (db.projects || []).find((p) => p.id === pid);
   const warnDays = db.settings?.warnDays ?? 20;
@@ -1092,7 +1131,7 @@ export function TeamAttendanceView({
         <div className={`fa-team-layout ${memoOpen ? 'with-memo' : ''}`}>
           <div>
             {teamMode === 'week' ? (
-              <div className="fa-grid-scroll">
+              <div className="fa-grid-scroll" ref={gridRef}>
                 <table className="fa-team-grid is-week">
                   <thead>
                     <tr>
@@ -1147,28 +1186,11 @@ export function TeamAttendanceView({
                         const r = curRound(db.rounds, emp.id, today);
                         const rs = r ? roundStatsForMember(db, emp, r, today) : { bal: 0 };
                         return (
-                          <tr key={emp.id}>
-                            <th className="nm">
-                              <b>{emp.name}</b>{' '}
-                              {renderEmpTypeBadge(emp.empType)}
-                              {emp.leaveDate && (
-                                <span className="fa-badge red" style={{ fontSize: 10, padding: '1px 5px', marginLeft: 3 }}>
-                                  퇴사보존
-                                </span>
-                              )}
-                              {pj && (
-                                <>
-                                  <br />
-                                  <span className="fa-pj" style={{ '--c': pj.color }}>
-                                    {pj.name}
-                                  </span>
-                                </>
-                              )}
-                            </th>
+                          <TeamMemberRow key={emp.id} emp={emp} project={pj} isSelf={emp.id === actor.id}>
                             {tds}
                             <td className="sum">{fh(mRec)}h</td>
                             {renderRoundCell(emp, rs)}
-                          </tr>
+                          </TeamMemberRow>
                         );
                       })
                     )}
@@ -1176,7 +1198,7 @@ export function TeamAttendanceView({
                 </table>
               </div>
             ) : (
-              <div className="fa-grid-scroll">
+              <div className="fa-grid-scroll" ref={gridRef}>
                 <table className="fa-team-grid">
                   <thead>
                     <tr>
@@ -1286,29 +1308,12 @@ export function TeamAttendanceView({
                         });
 
                         return (
-                          <tr key={emp.id}>
-                            <th className="nm">
-                              <b>{emp.name}</b>{' '}
-                              {renderEmpTypeBadge(emp.empType)}
-                              {emp.leaveDate && (
-                                <span className="fa-badge red" style={{ fontSize: 10, padding: '1px 5px', marginLeft: 3 }}>
-                                  퇴사보존
-                                </span>
-                              )}
-                              {pj && (
-                                <>
-                                  <br />
-                                  <span className="fa-pj" style={{ '--c': pj.color }}>
-                                    {pj.name}
-                                  </span>
-                                </>
-                              )}
-                            </th>
+                          <TeamMemberRow key={emp.id} emp={emp} project={pj} isSelf={emp.id === actor.id}>
                             {cells}
                             <td className="sum">+{fh(mOt)}</td>
                             <td className="sum">-{fh(mUsed)}</td>
                             {renderRoundCell(emp, rs)}
-                          </tr>
+                          </TeamMemberRow>
                         );
                       })
                     )}
