@@ -2,12 +2,11 @@
  * 외부사업 근태·조정 포털 순수 계산 엔진 (서버·클라이언트 공용)
  */
 
-export const FIELD_TEAMS = [
-  { id: '사업관리 1팀', name: '사업관리 1팀' },
-  { id: '사업관리 2팀', name: '사업관리 2팀' },
-  { id: '사업관리 3팀', name: '사업관리 3팀' },
-  { id: '사업개발팀', name: '사업개발팀' },
-];
+import { BUSINESS_MANAGEMENT_TEAMS, BUSINESS_DEVELOPMENT_TEAM } from './externalDepartments.js';
+
+export const FIELD_TEAMS = [...BUSINESS_MANAGEMENT_TEAMS, BUSINESS_DEVELOPMENT_TEAM].map(
+  (name) => ({ id: name, name })
+);
 
 export const WEEKDAY_LABELS = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -55,19 +54,14 @@ export const fh = (n) => {
   return Number.isInteger(v) ? `${v}.0` : v.toFixed(1);
 };
 
-export const normalizeTeamKey = (value = '') => {
-  const clean = String(value || '').trim().replace(/\s+/g, '');
-  if (clean === '사업관리1팀') return '사업관리 1팀';
-  if (clean === '사업관리2팀') return '사업관리 2팀';
-  if (clean === '사업관리3팀') return '사업관리 3팀';
-  if (clean === '사업개발팀') return '사업개발팀';
-  return String(value || '').trim();
-};
+const compactTeamKey = (value) => String(value || '').replace(/\s+/g, '');
+const fieldTeamIds = new Map(FIELD_TEAMS.map(({ id }) => [compactTeamKey(id), id]));
 
-const FIELD_TEAM_ID_SET = new Set(FIELD_TEAMS.map((t) => t.id));
+export const normalizeTeamKey = (value = '') =>
+  fieldTeamIds.get(compactTeamKey(value)) ?? String(value || '').trim();
 
 /** Return true when the department belongs to one of the external business teams. */
-export const isFieldTeamDept = (dept = '') => FIELD_TEAM_ID_SET.has(normalizeTeamKey(dept));
+export const isFieldTeamDept = (dept = '') => fieldTeamIds.has(compactTeamKey(dept));
 
 /**
  * Determine whether an employee belongs in the external business portal roster.

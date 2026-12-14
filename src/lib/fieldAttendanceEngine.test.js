@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EXTERNAL_DEPARTMENTS } from './terminalAttendanceQuery.js';
 import {
+  FIELD_TEAMS,
   addDays,
   addMonths,
   buildFieldMemberAssignments,
@@ -8,6 +10,8 @@ import {
   curRound,
   expiringForLead,
   isExternalFieldEmployee,
+  normalizeTeamKey,
+  segAt,
   nextRound,
   roundStatsForMember,
 } from './fieldAttendanceEngine.js';
@@ -167,6 +171,28 @@ test('isExternalFieldEmployee excludes non-external teams even when overtime rou
     isExternalFieldEmployee({ emp_no: '1006', dept: '개발팀' }, [{ team_name: '사업관리 2팀', to_date: '2026-11-30' }], '2026-12'),
     false
   );
+});
+
+test('field team selector includes team 4 and matches terminal attendance departments', () => {
+  const ids = FIELD_TEAMS.map((team) => team.id);
+  assert.deepEqual(ids, ['사업관리 1팀', '사업관리 2팀', '사업관리 3팀', '사업관리 4팀', '사업개발팀']);
+  assert.deepEqual(ids.slice().sort(), EXTERNAL_DEPARTMENTS.slice().sort());
+  for (const dept of ['사업관리 4팀', '사업관리4팀', ' 사업관리  4팀 ']) {
+    assert.equal(isExternalFieldEmployee({ dept }), true);
+    assert.equal(normalizeTeamKey(dept), '사업관리 4팀');
+    const assign = buildFieldMemberAssignments({ empDept: dept });
+    assert.equal(segAt({ assign }, '2026-12-14').teamId, '사업관리 4팀');
+  }
+  assert.equal(isExternalFieldEmployee({ dept: 'QA 4팀' }), false);
+  assert.equal(isExternalFieldEmployee({ dept: '사업관리 4팀 지원' }), false);
+});
+
+test('team 4 assignment is recognized without losing the prior team', () => {
+  const customAssigns = [{ team_name: '사업관리4팀', from_date: '2026-12-01' }];
+  assert.equal(isExternalFieldEmployee({ dept: '개발팀' }, customAssigns, '2026-12'), true);
+  const assign = buildFieldMemberAssignments({ empDept: '사업관리3팀', customAssigns });
+  assert.equal(segAt({ assign }, '2026-11-30').teamId, '사업관리 3팀');
+  assert.equal(segAt({ assign }, '2026-12-01').teamId, '사업관리 4팀');
 });
 
 test('expiringForLead includes real team leaders who also hold admin role', () => {

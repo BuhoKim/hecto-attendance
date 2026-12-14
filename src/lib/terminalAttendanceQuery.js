@@ -1,4 +1,4 @@
-export const EXTERNAL_DEPARTMENTS = ['사업개발팀', '사업관리 1팀', '사업관리 2팀', '사업관리 3팀', '사업관리 4팀'];
+export { EXTERNAL_DEPARTMENTS } from './externalDepartments.js';
 
 export function normalizeTime(value, fallback = '00:00') {
   const text = String(value || '').trim();

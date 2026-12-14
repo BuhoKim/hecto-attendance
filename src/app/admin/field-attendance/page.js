@@ -35,7 +35,7 @@ import {
 } from '@/components/field-attendance/FieldModals';
 
 const OVERLAY_STORAGE_KEY = 'hecto-field-attendance-local-overlay-v1';
-const SESSION_CACHE_KEY = 'hecto-field-attendance-cache-v3';
+const SESSION_CACHE_KEY = 'hecto-field-attendance-cache-v4';
 const SESSION_CACHE_TTL_MS = 3 * 60 * 1000;
 
 function readSessionCache(monthKey) {
@@ -1009,6 +1009,8 @@ export default function FieldAttendanceAdminPage() {
                   setActorId(nextId);
                   if (nextId !== '__admin__') {
                     const m = (db.members || []).find((x) => x.id === nextId);
+                    const teamId = normalizeTeamKey(segAt(m, today)?.teamId || m?.dept);
+                    if (db.teams.some((team) => team.id === teamId)) setActiveTeamId(teamId);
                     if (m && m.role === 'member' && tab === 'admin') setTab('my');
                   }
                 }}
