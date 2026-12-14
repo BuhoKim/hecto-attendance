@@ -586,7 +586,7 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
   max-width: 100%;
   white-space: normal;
   word-break: keep-all;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   text-align: center;
   line-height: 1.2;
   border-radius: 8px;
@@ -1137,15 +1137,27 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
 .fa-shell.is-mobile .fa-kpi-card { padding: 12px; border-radius: 14px; gap: 4px; }
 .fa-shell.is-mobile .fa-kpi-value { font-size: 22px; }
 .fa-shell.is-mobile .fa-kpi-value small { font-size: 11px; }
-.fa-shell.is-mobile .fa-card { padding: 13px 12px; border-radius: 16px; gap: 10px; }
+.fa-shell.is-mobile .fa-card { padding: 12px 10px; border-radius: 16px; gap: 10px; }
 .fa-shell.is-mobile .fa-two-col { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .fa-shell.is-mobile .fa-subnav-row .fa-filter-tabs.fa-top-tabs { display: none; }
-.fa-shell.is-mobile .fa-cal-head, .fa-shell.is-mobile .fa-cal-week { grid-template-columns: repeat(7, minmax(0, 1fr)) 46px; }
+.fa-shell.is-mobile .fa-cal-head, .fa-shell.is-mobile .fa-cal-week { grid-template-columns: repeat(7, minmax(0, 1fr)) 42px; }
 .fa-shell.is-mobile .fa-cal-head { font-size: 11px; padding: 7px 0; }
-.fa-shell.is-mobile .fa-day-cell { min-height: 62px; padding: 4px 2px; gap: 3px; }
+.fa-shell.is-mobile .fa-day-cell { min-height: 54px; padding: 4px 2px; gap: 3px; }
 .fa-shell.is-mobile .fa-day-num { font-size: 11.5px; }
 .fa-shell.is-mobile .fa-day-hol { font-size: 8.5px; }
-.fa-shell.is-mobile .fa-day-chips .fa-badge { font-size: 8.5px; padding: 1.5px 3px; letter-spacing: -0.35px; line-height: 1.18; border-radius: 6px; }
+.fa-shell.is-mobile .fa-day-chips { flex-direction: column; align-items: stretch; gap: 2px; }
+.fa-shell.is-mobile .fa-day-chips .fa-badge {
+  width: 100%;
+  justify-content: center;
+  font-size: 8.5px;
+  padding: 1.5px 2px;
+  letter-spacing: -0.35px;
+  line-height: 1.15;
+  border-radius: 5px;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: normal;
+}
 .fa-shell.is-mobile .fa-day-note { display: none; }
 .fa-shell.is-mobile .fa-week-sum { padding: 4px 2px; font-size: 11px; }
 .fa-shell.is-mobile .fa-week-sum small { display: none; }

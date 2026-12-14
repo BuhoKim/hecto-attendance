@@ -34,6 +34,21 @@ function renderEmpTypeBadge(empType) {
   );
 }
 
+/** Shorten verbose HR leave names (e.g. "2시간휴가H[15-17]") so calendar chips stay compact. */
+function shortLeaveLabel(lv, compact = false) {
+  let label = String(lv?.label || '휴가')
+    .replace(/\s*H?\[[^\]]*\]/g, '')
+    .trim();
+  if (/2시간|반반차/.test(label) || (Number(lv?.hours) > 0 && Number(lv?.hours) <= 2)) {
+    return '2h휴가';
+  }
+  label = label.replace('[오후]', '↓').replace('오전', 'AM').replace('오후', 'PM').replace(/\s+/g, '');
+  if (compact && label.length > 5) {
+    return `${label.slice(0, 4)}…`;
+  }
+  return label;
+}
+
 export function LeadExpiryBanner({
   db,
   expList,
@@ -590,22 +605,26 @@ export function MyAttendanceView({
                     {hn && <span className="fa-day-hol">{hn}</span>}
                   </div>
                   <div className="fa-day-chips">
-                    {c.sch?.badge && <span className="fa-badge purple">{c.sch.badge}</span>}
+                    {c.sch?.badge && (
+                      <span className="fa-badge purple">{isMob ? c.sch.badge.replace(/^예외\s*/, '') : c.sch.badge}</span>
+                    )}
                     {c.leaves.map((lv, idx) => (
                       <span key={idx} className="fa-badge cyan">
-                        {lv.label}
+                        {shortLeaveLabel(lv, isMob)}
                       </span>
                     ))}
                     {c.ot > 0 && <span className="fa-badge amber">+{fh(c.ot)}h</span>}
                     {c.approvedAdj - c.cancelPendingAdj > 0 && (
                       <span className="fa-badge blue">-{fh(c.approvedAdj - c.cancelPendingAdj)}h</span>
                     )}
-                    {c.cancelPendingAdj > 0 && <span className="fa-badge wait">취소대기 -{fh(c.cancelPendingAdj)}h</span>}
+                    {c.cancelPendingAdj > 0 && (
+                      <span className="fa-badge wait">{isMob ? `취소 -${fh(c.cancelPendingAdj)}h` : `취소대기 -${fh(c.cancelPendingAdj)}h`}</span>
+                    )}
                     {c.pendingAdj > 0 && <span className="fa-badge wait">대기 -{fh(c.pendingAdj)}h</span>}
                     {c.missingOut && !c.appeal ? (
-                      <span className="fa-badge red">퇴근누락</span>
+                      <span className="fa-badge red">{isMob ? '누락' : '퇴근누락'}</span>
                     ) : c.appeal?.status === 'pending' ? (
-                      <span className="fa-badge wait">소명대기</span>
+                      <span className="fa-badge wait">{isMob ? '소명' : '소명대기'}</span>
                     ) : c.shortfall > 0 ? (
                       <span className="fa-badge red">부족 {fh(c.shortfall)}h</span>
                     ) : null}
@@ -1202,7 +1221,7 @@ export function TeamAttendanceView({
                                 {tip && <span className="fa-memo-tri" aria-hidden="true" />}
                                 {c.leaves.map((lv, idx) => (
                                   <span key={idx} className="fa-badge cyan">
-                                    {lv.label.replace('[오후]', '↓').replace('오전', 'AM').replace('오후', 'PM')}
+                                    {shortLeaveLabel(lv, true)}
                                   </span>
                                 ))}
                                 {c.ot > 0 && <span className="fa-badge amber">+{fh(c.ot)}</span>}
