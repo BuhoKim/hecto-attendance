@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { sourceLoader, memoryDb } from './helpers/loadSource.mjs';
 
 const load = sourceLoader();
-const { isExternalFieldEmployee, canManageFieldMember, expiringForLead, FIELD_TEAMS } = load('src/lib/fieldAttendanceEngine.js');
+const { isExternalFieldEmployee, canManageFieldMember, expiringForLead, fieldOvertimeScope, FIELD_TEAMS } = load('src/lib/fieldAttendanceEngine.js');
 const { DIRECTOR_DEFAULT_TEAM } = load('src/lib/externalDepartments.js');
 const director = { empNo: 'D', dept: '외부사업실', position: '실장', isFieldDirector: true, isAdmin: false, name: '실장' };
 const actor = { ...director, id: 'D', role: 'lead' };
@@ -99,17 +99,43 @@ test('field routes scope read and write permissions separately from admin', asyn
   assert.equal((await setup(null).get()).status, 401);
 });
 
-test('director overtime view scopes pending approvals and round management to selected team', () => {
+test('director and explicit admin views manage all teams without a separate team selector', () => {
   const { OvertimeView } = load('src/components/field-attendance/FieldSubViews.js');
-  const render = (otTeam) => renderToStaticMarkup(React.createElement(OvertimeView, { db: payload, actor, today, otTeam }));
-  const all = render('all');
-  assert.match(all, /전체 팀 5건 일괄 승인/);
-  assert.match(all, /일괄 다음 차수 예약/);
-  assert.doesNotMatch(all, /기준 저장/);
-  const fourth = render(DIRECTOR_DEFAULT_TEAM);
-  assert.match(fourth, /사업관리 4팀 1건 일괄 승인/);
-  assert.match(fourth, /직원4/);
-  assert.doesNotMatch(fourth, /직원1/);
+  for (const viewer of [actor, { ...members[0], role: 'admin' }]) {
+    const html = renderToStaticMarkup(React.createElement(OvertimeView, { db: payload, actor: viewer, today }));
+    assert.match(html, /전체 팀 5건 일괄 승인/);
+    assert.match(html, /일괄 다음 차수 예약/);
+    assert.doesNotMatch(html, /승인 및 차수 관리 대상|<select|기준 저장/);
+    for (const member of members) assert.ok(html.includes(member.name));
+  }
+});
+
+test('overtime uses current assignments for approvals, appeals, expiry and rounds in an admin preview', () => {
+  const { OvertimeView } = load('src/components/field-attendance/FieldSubViews.js');
+  const moved = { ...members[1], assign: [{ teamId: '사업관리1팀', from: today }] };
+  const gap = { ...members[3], assign: [{ teamId: '사업관리 1팀', to: '2026-12-13' }] };
+  const db = {
+    ...payload, sessionUser: { isAdmin: true },
+    members: [members[0], moved, members[2], gap, members[4]],
+    adjRequests: payload.adjRequests.map((a) => a.empId === '2' ? { ...a, status: 'cancel_pending' } : a),
+    appeals: members.map((m) => ({ empId: m.id, id: m.id, status: 'pending', reason: '소명' + m.id })),
+  };
+  for (const position of ['팀장', '팀장대행']) {
+    const viewer = { ...members[0], role: 'lead', position };
+    const scope = fieldOvertimeScope(db, viewer, today);
+    assert.deepEqual(scope.members.map((m) => m.id), ['1', '2']);
+    assert.deepEqual(scope.adjustments.map((a) => a.id), ['a1', 'a2']);
+    assert.deepEqual(scope.appeals.map((a) => a.id), ['1', '2']);
+    const html = renderToStaticMarkup(React.createElement(OvertimeView, { db, actor: viewer, today }));
+    assert.match(html, /사업관리 1팀 2건 일괄 승인/);
+    assert.match(html, /팀원 차수 마감 임박 2명/);
+    assert.match(html, /소명1.*소명2/s);
+    assert.doesNotMatch(html, /승인 및 차수 관리 대상|직원[345]|소명[345]|기준 저장/);
+    assert.equal(html.match(/>차수 관리<\/button>/g)?.length, 2);
+  }
+  const self = renderToStaticMarkup(React.createElement(OvertimeView, { db, actor: { ...moved, role: 'member' }, today }));
+  assert.match(self, /직원2/);
+  assert.doesNotMatch(self, /직원[1345]|일괄 승인|소명함|일괄 다음 차수 예약/);
 });
 
 test('team view renders team 4 without a supervisor row and allows round editing', () => {
@@ -121,6 +147,17 @@ test('team view renders team 4 without a supervisor row and allows round editing
   assert.match(html, /직원4/);
   assert.doesNotMatch(html, /감독자|직원1/);
   assert.match(html, /클릭해서 차수 관리/);
+  const viewer = { ...members[0], role: 'lead' };
+  const other = renderToStaticMarkup(React.createElement(TeamAttendanceView, {
+    db: payload, actor: viewer, today, activeTeamId: DIRECTOR_DEFAULT_TEAM, ym: [2026, 12], teamMode: 'day',
+  }));
+  assert.doesNotMatch(other, /클릭해서 차수 관리/);
+  const { DayDetailModal } = load('src/components/field-attendance/FieldModals.js');
+  const detail = (member) => renderToStaticMarkup(React.createElement(DayDetailModal, {
+    db: payload, actor: viewer, member, date: today, today,
+  }));
+  assert.match(detail(members[0]), />승인<\/button>/);
+  assert.doesNotMatch(detail(members[3]), />승인<\/button>/);
 });
 
 test('the signed-in approver and round editor are persisted, independent of the selected view', async () => {

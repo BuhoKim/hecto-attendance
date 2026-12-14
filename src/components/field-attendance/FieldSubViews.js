@@ -12,6 +12,7 @@ import {
   dow,
   ds,
   expiringForLead,
+  fieldOvertimeScope,
   fh,
   getDayKind,
   getHolidayNameFromMaps,
@@ -952,7 +953,7 @@ export function TeamAttendanceView({
         <div style={{ marginTop: 2, fontSize: 10, color: 'var(--purple)' }}>{nxt.no}차예약</div>
       ) : null;
 
-    if (isLead) {
+    if (canManageFieldMember(actor, emp, today)) {
       return (
         <td
           className="sum ed"
@@ -1404,10 +1405,9 @@ export function OvertimeView({
   db,
   actor,
   today,
-  otTeam,
+  overtime = fieldOvertimeScope(db, actor, today),
   isMob,
   mobAlertsOpen,
-  onChangeOtTeam,
   onToggleMobAlerts,
   onBulkApproveAdj,
   onApproveAdj,
@@ -1424,12 +1424,10 @@ export function OvertimeView({
   const [warnDays, setWarnDays] = useState(db.settings?.warnDays ?? 20);
   const [hiHours, setHiHours] = useState(db.settings?.hiHours ?? 20);
 
-  let list = (db.members || []).filter((m) => m.id !== '__admin__' && isActiveOn(m, today));
-  if (!isLead) list = list.filter((m) => m.id === actor.id);
-  else if (otTeam !== 'all') list = list.filter((m) => normalizeTeamKey(segAt(m, today)?.teamId) === normalizeTeamKey(otTeam));
+  const { members: list, adjustments: pAdj, appeals: pApp } = overtime;
 
   const expList = isLead
-    ? expiringForLead(db, actor, today, otTeam)
+    ? expiringForLead(db, actor, today)
     : list
         .map((m) => {
           const r = curRound(db.rounds, m.id, today);
@@ -1439,31 +1437,10 @@ export function OvertimeView({
         })
         .filter((x) => x && x.left <= (db.settings?.warnDays ?? 20) && x.st.bal !== 0);
 
-  const canReview = (request) => {
-    const member = (db.members || []).find((m) => m.id === request.empId);
-    return canManageFieldMember(actor, member, today) &&
-      (otTeam === 'all' || normalizeTeamKey(segAt(member, today)?.teamId || member.dept) === otTeam);
-  };
-  const pAdj = (db.adjRequests || []).filter(
-    (a) => (a.status === 'pending' || a.status === 'cancel_pending') && canReview(a)
-  );
-  const pApp = (db.appeals || []).filter(
-    (a) => a.status === 'pending' && canReview(a)
-  );
-
   const projOf = (pid) => (db.projects || []).find((p) => p.id === pid);
 
   return (
     <>
-      {isLead && (
-        <label className="fa-small" style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-          승인 및 차수 관리 대상
-          <select className="fa-select" value={otTeam} onChange={(e) => onChangeOtTeam(e.target.value)}>
-            <option value="all">전체 팀</option>
-            {db.teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
-        </label>
-      )}
       {isLead ? (
         <LeadExpiryBanner
           db={db}
@@ -1499,7 +1476,7 @@ export function OvertimeView({
               </div>
               {pAdj.length > 0 && (
                 <button type="button" className="fa-btn primary sm" onClick={() => onBulkApproveAdj(pAdj)}>
-                  {otTeam === 'all' ? '전체 팀' : otTeam} {pAdj.length}건 일괄 승인
+                  {overtime.label} {pAdj.length}건 일괄 승인
                 </button>
               )}
             </div>
@@ -1655,7 +1632,7 @@ export function OvertimeView({
           </div>
           {isLead && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              {db.sessionUser?.isAdmin && <>
+              {actor.role === 'admin' && db.sessionUser?.isAdmin && <>
               <label className="fa-small fa-subt">
                 기본 차수{' '}
                 <select

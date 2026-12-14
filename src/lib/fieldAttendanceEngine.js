@@ -511,22 +511,37 @@ export function roundStatsForMember(db, member, round, today) {
   return res;
 }
 
+function managementTeam(member, today) {
+  // Never borrow a previous or future team during a gap in assignments.
+  return normalizeTeamKey(member.assign?.length ? assignedSegmentAt(member, today)?.teamId : member.dept);
+}
+
 export function canManageFieldMember(actor, member, today) {
-  if (!actor || !member || member.id === '__admin__') return false;
+  if (!actor || !member || member.id === '__admin__' || !isActiveOn(member, today)) return false;
   if (actor.role === 'admin' || (actor.role === 'lead' && actor.isFieldDirector)) return true;
-  const team = normalizeTeamKey(segAt(actor, today)?.teamId || actor.dept);
-  return actor.role === 'lead' && isFieldTeamDept(team) &&
-    normalizeTeamKey(segAt(member, today)?.teamId || member.dept) === team;
+  const team = managementTeam(actor, today);
+  return actor.role === 'lead' && isActiveOn(actor, today) && isFieldTeamDept(team) &&
+    managementTeam(member, today) === team;
+}
+
+export function fieldOvertimeScope(db, actor, today) {
+  const reviewer = actor?.role === 'lead' || actor?.role === 'admin';
+  const members = (db?.members || []).filter((m) => reviewer
+    ? canManageFieldMember(actor, m, today)
+    : m.id === actor?.id && isActiveOn(m, today));
+  const ids = new Set(reviewer ? members.map((m) => m.id) : []);
+  return {
+    members,
+    adjustments: (db?.adjRequests || []).filter((a) =>
+      ids.has(a.empId) && (a.status === 'pending' || a.status === 'cancel_pending')),
+    appeals: (db?.appeals || []).filter((a) => ids.has(a.empId) && a.status === 'pending'),
+    label: actor?.role === 'lead' && !actor.isFieldDirector ? managementTeam(actor, today) : '전체 팀',
+  };
 }
 
 export function expiringForLead(db, actor, today, teamFilter = 'all') {
   return (db.members || [])
-    .filter(
-      (m) =>
-        m.id !== '__admin__' &&
-        isActiveOn(m, today) &&
-        canManageFieldMember(actor, m, today)
-    )
+    .filter((m) => canManageFieldMember(actor, m, today))
     .filter((m) => teamFilter === 'all' || normalizeTeamKey(segAt(m, today)?.teamId) === normalizeTeamKey(teamFilter))
     .map((m) => {
       const r = curRound(db.rounds, m.id, today);

@@ -11,6 +11,7 @@ import {
   canManageFieldMember,
   curRound,
   expiringForLead,
+  fieldOvertimeScope,
   fh,
   isActiveOn,
   nextRound,
@@ -197,7 +198,6 @@ export default function FieldAttendanceAdminPage() {
   const [memoOpen, setMemoOpen] = useState(false);
   const [memoTab, setMemoTab] = useState('all');
   const [noticeAll, setNoticeAll] = useState(false);
-  const [otTeam, setOtTeam] = useState('all');
   const [adminTab, setAdminTab] = useState('board');
   const [selIds, setSelIds] = useState([]);
 
@@ -243,10 +243,11 @@ export default function FieldAttendanceAdminPage() {
     const merged = user?.isAdmin ? mergeOverlay(snapshot) : snapshot;
     setDb(merged);
     if (changed) {
-      setActorId(user?.isFieldDirector ? DIRECTOR_VIEW : '__admin__');
+      const ownLead = merged?.members?.find((m) => m.id === user?.empNo && m.role === 'lead' && isActiveOn(m, merged.today));
+      setActorId(user?.isFieldDirector ? DIRECTOR_VIEW : ownLead?.id || '__admin__');
       setTab(user?.isFieldDirector ? 'team' : 'my');
-      setActiveTeamId(user?.isFieldDirector ? DIRECTOR_DEFAULT_TEAM : '사업관리 1팀');
-      setOtTeam('all');
+      setActiveTeamId(user?.isFieldDirector ? DIRECTOR_DEFAULT_TEAM :
+        normalizeTeamKey(segAt(ownLead, merged?.today)?.teamId || ownLead?.dept || '사업관리 1팀'));
       setModal(null);
       setSelIds([]);
       setAdminTab('board');
@@ -400,7 +401,7 @@ export default function FieldAttendanceAdminPage() {
         assign: [{ teamId: activeTeamId, projectId: '', from: '2024-01-01', to: null }],
       };
     }
-    return (db.members || []).find((m) => m.id === actorId) || db.members?.[0] || null;
+    return (db.members || []).find((m) => m.id === actorId) || null;
   }, [db, actorId, sessionUser, activeTeamId]);
 
   const postAction = useCallback(
@@ -435,13 +436,8 @@ export default function FieldAttendanceAdminPage() {
 
   const isLead = actor ? actor.role === 'lead' || actor.role === 'admin' : false;
 
-  const pendCount = useMemo(() => {
-    if (!db) return 0;
-    return (
-      (db.adjRequests || []).filter((a) => a.status === 'pending' || a.status === 'cancel_pending').length +
-      (db.appeals || []).filter((a) => a.status === 'pending').length
-    );
-  }, [db]);
+  const overtime = useMemo(() => fieldOvertimeScope(db, actor, today), [db, actor, today]);
+  const pendCount = overtime.adjustments.length + overtime.appeals.length;
 
   const expCount = useMemo(() => {
     if (!db || !actor || !isLead) return 0;
@@ -768,7 +764,7 @@ export default function FieldAttendanceAdminPage() {
       .map((id) => {
         const m = (db.members || []).find((x) => x.id === id);
         const r = m ? curRound(db.rounds, m.id, today) : null;
-        if (!m || !r || nextRound(db.rounds, m.id, today)) return null;
+        if (!r || !canManageFieldMember(actor, m, today) || nextRound(db.rounds, m.id, today)) return null;
         const ns = addDays(r.end, 1);
         const ne = addDays(addMonths(ns, months), -1);
         const no = (db.rounds[id] || []).reduce((mx, x) => Math.max(mx, x.no), 0) + 1;
@@ -914,10 +910,9 @@ export default function FieldAttendanceAdminPage() {
   };
 
   const openBulkRoundModal = (preIds) => {
-    if (!db || !actor) return;
-    const teamFilter = tab === 'team' ? activeTeamId : tab === 'ot' ? otTeam : 'all';
-    const candidates = (db.members || [])
-      .filter((m) => isActiveOn(m, today) && canManageFieldMember(actor, m, today))
+    if (!db || !isLead) return;
+    const teamFilter = tab === 'team' ? activeTeamId : 'all';
+    const candidates = overtime.members
       .filter((m) => teamFilter === 'all' || normalizeTeamKey(segAt(m, today)?.teamId || m.dept) === teamFilter)
       .filter((m) => !nextRound(db.rounds, m.id, today))
       .map((m) => {
@@ -993,10 +988,10 @@ export default function FieldAttendanceAdminPage() {
                 onChange={(e) => {
                   const nextId = e.target.value;
                   setActorId(nextId);
-                  setOtTeam('all');
+                  setModal(null);
                   setSelIds([]);
                   if (nextId === DIRECTOR_VIEW) {
-                    setTab('team');
+                    if (tab !== 'ot') setTab('team');
                     setActiveTeamId(DIRECTOR_DEFAULT_TEAM);
                   } else if (nextId !== '__admin__') {
                     const m = (db.members || []).find((x) => x.id === nextId);
@@ -1177,10 +1172,9 @@ export default function FieldAttendanceAdminPage() {
                 db={db}
                 actor={actor}
                 today={today}
-                otTeam={otTeam}
+                overtime={overtime}
                 isMob={isMob}
                 mobAlertsOpen={mobAlertsOpen}
-                onChangeOtTeam={setOtTeam}
                 onToggleMobAlerts={() => setMobAlertsOpen((v) => !v)}
                 onBulkApproveAdj={handleBulkApproveAdj}
                 onApproveAdj={handleApproveAdj}
@@ -1295,7 +1289,7 @@ export default function FieldAttendanceAdminPage() {
 
       {modal?.type === 'round' && db && (() => {
         const member = (db.members || []).find((m) => m.id === modal.empId);
-        if (!member) return null;
+        if (!canManageFieldMember(actor, member, today)) return null;
         return (
           <RoundManageModal
             db={db}

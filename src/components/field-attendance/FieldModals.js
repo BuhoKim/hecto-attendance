@@ -5,6 +5,7 @@ import {
   WEEKDAY_LABELS,
   addDays,
   addMonths,
+  canManageFieldMember,
   curRound,
   diffDays,
   dow,
@@ -61,8 +62,8 @@ export function DayDetailModal({
   const c = calcDayForMember(db, member, date, today);
   const r = curRound(db.rounds, member.id, today);
   const rs = r ? roundStatsForMember(db, member, r, today) : { bal: 0 };
-  const canEdit = actor.id === member.id || actor.role === 'lead' || actor.role === 'admin';
-  const isLead = actor.role === 'lead' || actor.role === 'admin';
+  const isLead = canManageFieldMember(actor, member, today);
+  const canEdit = actor.id === member.id || isLead;
   const td = teamDayForMember(db, member, date);
   const existingOverride = (db.dayOverrides?.[member.id] || {})[date];
 

@@ -990,7 +990,8 @@ export async function loadFieldAttendancePayload(
     const resolvedPosition = profile.position || emp.position || '';
     const isAdmin = isAdminRole(profile);
     const isLead = isLeaderPosition(resolvedPosition) || isExecutivePosition(resolvedPosition);
-    const role = isAdmin ? 'admin' : isLead ? 'lead' : 'member';
+    // A named team lead uses their team scope. The explicit admin view is separate.
+    const role = isLead ? 'lead' : isAdmin ? 'admin' : 'member';
     const baseSch = employeeScheduleMap.get(empKey) || {};
     const customAssigns = assignByEmp.get(empKey) || [];
     const resigned = emp.status === 'resigned' || emp.is_active === false;
