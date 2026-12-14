@@ -22,7 +22,8 @@ export async function GET(request) {
 
     const { searchParams } = new URL(request.url);
     const month = searchParams.get('month') || '';
-    const payload = await loadFieldAttendancePayload(month);
+    const forceRefresh = searchParams.get('refresh') === '1';
+    const payload = await loadFieldAttendancePayload(month, { forceRefresh });
 
     return NextResponse.json(
       {

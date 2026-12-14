@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getAdminClient } from './supabaseClient';
 import {
-  fetchAttendanceLogs,
   fetchEmployeeSchedules,
   fetchEmployeeOvertimeRounds,
   saveEmployeeOvertimeRound,
@@ -14,11 +13,11 @@ import {
   saveAttendanceLogAdjustment,
 } from './supabaseDb';
 import { clearAttendanceCache } from './attendanceCache';
-import { getKstDateKey, getKstMonthKey, shiftKstDateKey } from './kstDate';
-import { isExternalBusinessDept, normalizeDeptLoose, normalizeEmpNoKey } from './dashboardUtils';
+import { getKstDateKey, getKstDateTimeKey, getKstMonthKey, shiftKstDateKey } from './kstDate';
+import { isExternalBusinessDept, normalizeEmpNoKey } from './dashboardUtils';
 import { buildFallbackHolidayMap } from './holidayFallback.mjs';
 import { isLeaderPosition, isExecutivePosition, isAdminRole } from './roleUtils';
-import { getLeaveMeta } from './leaveRules';
+import { getLeaveMeta, getLeaveDisplayLabel } from './leaveRules';
 import {
   TWO_HOUR_LEAVE_CODES,
   toMinutes,
@@ -43,6 +42,16 @@ import {
   normalizeTeamKey,
 } from './fieldAttendanceEngine';
 
+const PAYLOAD_CACHE_TTL_MS = 15 * 1000;
+const MISSING_TABLE_TTL_MS = 60 * 1000;
+const payloadCache = new Map();
+const missingTableCache = new Map();
+
+export function invalidateFieldAttendanceCache() {
+  payloadCache.clear();
+  missingTableCache.clear();
+}
+
 const isMissingTableError = (error) => {
   const msg = String(error?.message || '').toLowerCase();
   return (
@@ -55,19 +64,27 @@ const isMissingTableError = (error) => {
 };
 
 async function safeQuery(tableName, queryBuilder, missingSet) {
+  const cachedUntil = missingTableCache.get(tableName);
+  if (cachedUntil && cachedUntil > Date.now()) {
+    missingSet.add(tableName);
+    return [];
+  }
   try {
     const { data, error } = await queryBuilder;
     if (error) {
       if (isMissingTableError(error)) {
         missingSet.add(tableName);
+        missingTableCache.set(tableName, Date.now() + MISSING_TABLE_TTL_MS);
         return [];
       }
       throw error;
     }
+    missingTableCache.delete(tableName);
     return data || [];
   } catch (err) {
     if (isMissingTableError(err)) {
       missingSet.add(tableName);
+      missingTableCache.set(tableName, Date.now() + MISSING_TABLE_TTL_MS);
       return [];
     }
     throw err;
@@ -188,12 +205,347 @@ const parseManualNote = (note) => {
   return { reason: raw, evidence: '수동 소명' };
 };
 
-export async function loadFieldAttendancePayload(selectedMonthParam) {
+const parseKstDateTime = (value) => {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const hasTz = /([zZ]|[+-]\d{2}:\d{2})$/.test(raw);
+  if (!hasTz) {
+    const normalized = raw.includes('T') ? raw : raw.replace(' ', 'T');
+    return normalized.substring(0, 19).replace('T', ' ');
+  }
+  const dt = new Date(raw);
+  if (Number.isNaN(dt.getTime())) return raw.slice(0, 19);
+  return new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Seoul',
+    hour12: false,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).format(dt);
+};
+
+const formatATime = (aTime) => {
+  if (!aTime || aTime.length < 14) return getKstDateTimeKey();
+  return `${aTime.substring(0, 4)}-${aTime.substring(4, 6)}-${aTime.substring(6, 8)} ${aTime.substring(8, 10)}:${aTime.substring(10, 12)}:${aTime.substring(12, 14)}`;
+};
+
+const flag1ToEventType = (flag1) => {
+  if (flag1 === '1') return '출근';
+  if (flag1 === '4') return '퇴근';
+  return '출입';
+};
+
+const chunkArray = (items, size) => {
+  const out = [];
+  for (let i = 0; i < items.length; i += size) {
+    out.push(items.slice(i, i + size));
+  }
+  return out;
+};
+
+async function fetchRangeAttendanceData({ supabase, targetEmpNos, monthsToFetch, selectedMonth, today, empNameByKey }) {
+  if (!targetEmpNos.length || !monthsToFetch.length) {
+    return {
+      rawLogs: [],
+      rawLeaves: [],
+      corrections: [],
+      overrides: [],
+      teamSchedulePatterns: [],
+      manualCheckins: [],
+    };
+  }
+
+  const sortedMonths = monthsToFetch.slice().sort();
+  const firstMonth = sortedMonths[0];
+  const lastMonth = sortedMonths[sortedMonths.length - 1];
+  const rangeFrom = addDays(`${firstMonth}-01`, -7);
+  const lastMonthEnd = addDays(addMonths(`${lastMonth}-01`, 1), -1);
+  const rangeTo = addDays(lastMonthEnd > today ? lastMonthEnd : today, 7);
+  const compactFrom = rangeFrom.replace(/-/g, '');
+  const compactTo = rangeTo.replace(/-/g, '');
+  const empChunks = chunkArray(targetEmpNos, 60);
+
+  const fetchAttendanceForMonth = async (monthStr) => {
+    const isSelected = monthStr === selectedMonth;
+    const isFirst = monthStr === firstMonth;
+    const isLast = monthStr === lastMonth;
+    const mStart = `${monthStr}-01`;
+    const mEnd = addDays(addMonths(mStart, 1), -1);
+    const padBefore = isSelected || isFirst ? -7 : -1;
+    const padAfter = isSelected || isLast ? 8 : 2;
+    const fromIso = `${addDays(mStart, padBefore)}T00:00:00+09:00`;
+    const toIso = `${addDays(mEnd, padAfter)}T23:59:59+09:00`;
+    const pageSize = 1000;
+
+    const chunkRows = await Promise.all(
+      empChunks.map(async (chunk) => {
+        const rows = [];
+        let from = 0;
+        while (true) {
+          const { data, error } = await supabase
+            .from('sa_attendance')
+            .select('id, emp_no, a_time, log_time, flag1, event_type')
+            .in('emp_no', chunk)
+            .gte('log_time', fromIso)
+            .lte('log_time', toIso)
+            .order('log_time', { ascending: true })
+            .range(from, from + pageSize - 1);
+          if (error) throw error;
+          rows.push(...(data || []));
+          if (!data || data.length < pageSize) break;
+          from += pageSize;
+        }
+        return rows;
+      })
+    );
+    return chunkRows.flat();
+  };
+
+  const fetchOverridesRange = async () => {
+    const chunkRows = await Promise.all(
+      empChunks.map(async (chunk) => {
+        const { data, error } = await supabase
+          .from('sa_schedule_overrides')
+          .select('emp_no, work_date, schedule_start, schedule_end, allow_overtime, note')
+          .in('emp_no', chunk)
+          .gte('work_date', rangeFrom)
+          .lte('work_date', rangeTo);
+        if (!error) return (data || []).map((row) => ({ ...row, allow_overtime: row.allow_overtime !== false }));
+        const msg = String(error.message || '').toLowerCase();
+        if (msg.includes('allow_overtime') || error.code === '42703') {
+          const fb = await supabase
+            .from('sa_schedule_overrides')
+            .select('emp_no, work_date, schedule_start, schedule_end, note')
+            .in('emp_no', chunk)
+            .gte('work_date', rangeFrom)
+            .lte('work_date', rangeTo);
+          if (fb.error) throw fb.error;
+          return (fb.data || []).map((row) => ({ ...row, allow_overtime: false }));
+        }
+        throw error;
+      })
+    );
+    return chunkRows.flat();
+  };
+
+  const fetchAdjustmentsRange = async () => {
+    const chunkRows = await Promise.all(
+      empChunks.map(async (chunk) => {
+        const { data, error } = await supabase
+          .from('sa_attendance_log_adjustments')
+          .select('id, attendance_id, emp_no, work_date, adjusted_role, note')
+          .in('emp_no', chunk)
+          .gte('work_date', rangeFrom)
+          .lte('work_date', rangeTo);
+        if (error) {
+          const msg = String(error.message || '').toLowerCase();
+          if (msg.includes('sa_attendance_log_adjustments') || error.code === '42p01') return [];
+          throw error;
+        }
+        return data || [];
+      })
+    );
+    return chunkRows.flat();
+  };
+
+  const fetchTeamPatternsRange = async () => {
+    const { data, error } = await supabase
+      .from('sa_team_schedule_patterns')
+      .select('dept_name, work_date, pattern_code, pattern_name, schedule_start, schedule_end, note')
+      .gte('work_date', rangeFrom)
+      .lte('work_date', rangeTo);
+    if (error) {
+      const msg = String(error.message || '').toLowerCase();
+      if (msg.includes('sa_team_schedule_patterns') || msg.includes('does not exist')) return [];
+      throw error;
+    }
+    return data || [];
+  };
+
+  const [
+    attendanceByMonth,
+    leavesChunks,
+    adjustments,
+    correctionsChunks,
+    overrides,
+    teamSchedulePatterns,
+    manualChunks,
+  ] = await Promise.all([
+    Promise.all(sortedMonths.map(fetchAttendanceForMonth)),
+    Promise.all(
+      empChunks.map((chunk) =>
+        supabase
+          .from('sa_leaves')
+          .select('emp_no, emp_name, start_date, end_date, leave_code, leave_name, leave_days, status')
+          .in('emp_no', chunk)
+          .eq('status', '40')
+          .lte('start_date', compactTo)
+          .gte('end_date', compactFrom)
+      )
+    ),
+    fetchAdjustmentsRange(),
+    Promise.all(
+      empChunks.map((chunk) =>
+        supabase
+          .from('sa_attendance_corrections')
+          .select('emp_no, work_date, corrected_out_time, reason')
+          .in('emp_no', chunk)
+          .gte('work_date', rangeFrom)
+          .lte('work_date', rangeTo)
+      )
+    ),
+    fetchOverridesRange(),
+    fetchTeamPatternsRange(),
+    Promise.all(
+      empChunks.map((chunk) =>
+        supabase
+          .from('sa_manual_checkins')
+          .select('id, emp_no, check_type, check_time, work_date, note, admin_decision, created_at, decided_at')
+          .in('emp_no', chunk)
+          .gte('work_date', rangeFrom)
+          .lte('work_date', rangeTo)
+      )
+    ),
+  ]);
+
+  const rawLeavesRaw = leavesChunks.flatMap((r) => {
+    if (r.error) throw r.error;
+    return r.data || [];
+  });
+  const corrections = correctionsChunks.flatMap((r) => {
+    if (r.error) throw r.error;
+    return r.data || [];
+  });
+  const manualCheckins = manualChunks.flatMap((r) => {
+    if (r.error) throw r.error;
+    return r.data || [];
+  });
+
+  const adjustmentMap = new Map();
+  adjustments.forEach((adj) => adjustmentMap.set(String(adj.attendance_id), adj));
+
+  const seenAttendanceIds = new Set();
+  const formattedLogs = [];
+  attendanceByMonth.flat().forEach((r) => {
+    if (r.id != null) {
+      if (seenAttendanceIds.has(r.id)) return;
+      seenAttendanceIds.add(r.id);
+    }
+    const logTime =
+      r.a_time && r.a_time.length >= 14
+        ? formatATime(r.a_time)
+        : r.log_time
+          ? parseKstDateTime(r.log_time)
+          : getKstDateTimeKey();
+    const dateStr = logTime.split(' ')[0];
+    const adjustment = adjustmentMap.get(String(r.id || ''));
+    const adjustedWorkDate = adjustment?.work_date || dateStr;
+    const adjustedRole = adjustment?.adjusted_role || null;
+    const timePart = String(logTime || '').split(' ')[1] || '00:00:00';
+    const [hours = 0, minutes = 0] = timePart.substring(0, 5).split(':').map((v) => Number(v) || 0);
+    const baseMinutes = hours * 60 + minutes;
+    const adjustedRoleText = String(adjustedRole || '').trim().toLowerCase();
+    const isIgnored = adjustedRoleText.includes('무시') || adjustedRoleText.includes('ignore');
+    if (isIgnored) return;
+    const isAdjustedCheckout = adjustedRoleText.includes('퇴') || adjustedRoleText.includes('checkout');
+    const isAdjustedCheckin = adjustedRoleText.includes('출') || adjustedRoleText.includes('checkin');
+    const workOrder = isAdjustedCheckout
+      ? baseMinutes + 1440
+      : isAdjustedCheckin
+        ? baseMinutes - 1440
+        : baseMinutes;
+
+    formattedLogs.push({
+      id: r.id,
+      empNo: r.emp_no,
+      logTime,
+      workDate: adjustedWorkDate,
+      eventType: adjustedRole || r.event_type || flag1ToEventType(r.flag1),
+      isIgnored: false,
+      isAdjustedCheckout,
+      isAdjustedCheckin,
+      workOrder,
+    });
+  });
+
+  const normalizeManualCheckinType = (value) => {
+    const rawType = String(value || '').trim();
+    if (!rawType) return '';
+    if (rawType.startsWith('수정요청-')) return rawType.slice('수정요청-'.length).trim();
+    if (rawType === '일정조정') return '근무일정조정';
+    return rawType;
+  };
+
+  const latestApprovedManualByKey = new Map();
+  manualCheckins.forEach((m) => {
+    if (m.admin_decision !== 'approved') return;
+    const normalizedType = normalizeManualCheckinType(m.check_type);
+    const key = `${String(m.emp_no || '').trim()}_${String(m.work_date || '').trim()}_${normalizedType}`;
+    const decidedAt = new Date(m.decided_at || m.created_at || 0).getTime();
+    const current = latestApprovedManualByKey.get(key);
+    const currentDecidedAt = current ? new Date(current.decided_at || current.created_at || 0).getTime() : -1;
+    if (!current || decidedAt >= currentDecidedAt) {
+      latestApprovedManualByKey.set(key, m);
+    }
+  });
+
+  const manualLogs = Array.from(latestApprovedManualByKey.values()).flatMap((m) => {
+    const normalizedType = normalizeManualCheckinType(m.check_type);
+    if (normalizedType === '근무일정조정') return [];
+    const logTime = m.check_time ? parseKstDateTime(m.check_time) : `${m.work_date} 09:00:00`;
+    const timePart = String(logTime || '').split(' ')[1] || '00:00:00';
+    const [hours = 0, minutes = 0] = timePart.substring(0, 5).split(':').map((v) => Number(v) || 0);
+    return [
+      {
+        empNo: m.emp_no,
+        logTime,
+        workOrder: hours * 60 + minutes,
+        workDate: m.work_date,
+        eventType: normalizedType,
+        manualPriority: normalizedType === '출근' ? 0 : 2,
+      },
+    ];
+  });
+
+  const rawLeaves = rawLeavesRaw.map((l) => ({
+    empNo: l.emp_no,
+    empName: l.emp_name || empNameByKey.get(normalizeEmpNoKey(l.emp_no)) || '',
+    startDate: l.start_date,
+    endDate: l.end_date,
+    leaveCode: l.leave_code,
+    leaveName: getLeaveDisplayLabel(l),
+    leaveDays: l.leave_days?.toString() || '0',
+    status: l.status,
+  }));
+
+  return {
+    rawLogs: [...formattedLogs, ...manualLogs],
+    rawLeaves,
+    corrections,
+    overrides,
+    teamSchedulePatterns,
+    manualCheckins,
+  };
+}
+
+export async function loadFieldAttendancePayload(selectedMonthParam, { forceRefresh = false } = {}) {
   const supabase = getAdminClient();
   const today = getKstDateKey();
   const selectedMonth = /^\d{4}-\d{2}$/.test(String(selectedMonthParam || ''))
     ? selectedMonthParam
     : getKstMonthKey();
+
+  if (forceRefresh) {
+    invalidateFieldAttendanceCache();
+  } else {
+    const cached = payloadCache.get(selectedMonth);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.payload;
+    }
+  }
 
   const missingSet = new Set();
 
@@ -258,8 +610,7 @@ export async function loadFieldAttendancePayload(selectedMonthParam) {
   });
 
   const targetEmpNos = rawExternalEmps.map((e) => String(e.emp_no).trim()).filter(Boolean);
-  const employeeSchedules = targetEmpNos.length ? await fetchEmployeeSchedules(targetEmpNos) : [];
-  const employeeScheduleMap = buildEmployeeScheduleMap(employeeSchedules);
+  const empNameByKey = new Map(rawExternalEmps.map((e) => [normalizeEmpNoKey(e.emp_no), e.name || '']));
 
   const baseRoundMap = new Map();
   (baseOvertimeRounds || []).forEach((r) => {
@@ -280,6 +631,53 @@ export async function loadFieldAttendancePayload(selectedMonthParam) {
   });
 
   const rounds = {};
+  rawExternalEmps.forEach((emp) => {
+    const empNo = String(emp.emp_no).trim();
+    const empKey = normalizeEmpNoKey(empNo);
+    const fRounds = fieldRoundsByEmp.get(empKey);
+    const bRound = baseRoundMap.get(empKey);
+    if (fRounds && fRounds.length > 0) {
+      rounds[empNo] = fRounds;
+    } else if (bRound) {
+      rounds[empNo] = [
+        {
+          no: parseRoundNo(bRound.round_name),
+          start: String(bRound.start_date).slice(0, 10),
+          end: String(bRound.end_date).slice(0, 10),
+          auto: false,
+          editedBy: '기존 설정',
+        },
+      ];
+    } else {
+      rounds[empNo] = [getDefaultRoundForToday(today)];
+    }
+  });
+
+  // Determine months to fetch from Supabase attendance logs
+  const monthSet = new Set([selectedMonth]);
+  Object.values(rounds).forEach((list) => {
+    list.forEach((r) => {
+      if (r.start <= today) {
+        const cappedEnd = r.end > today ? today : r.end;
+        listMonthsInRange(r.start, cappedEnd, 7).forEach((m) => monthSet.add(m));
+      }
+    });
+  });
+  const monthsToFetch = Array.from(monthSet).sort().slice(-8);
+
+  const [employeeSchedules, rangeData] = await Promise.all([
+    targetEmpNos.length ? fetchEmployeeSchedules(targetEmpNos) : Promise.resolve([]),
+    fetchRangeAttendanceData({
+      supabase,
+      targetEmpNos,
+      monthsToFetch,
+      selectedMonth,
+      today,
+      empNameByKey,
+    }),
+  ]);
+  const employeeScheduleMap = buildEmployeeScheduleMap(employeeSchedules);
+
   const members = rawExternalEmps.map((emp) => {
     const empNo = String(emp.emp_no).trim();
     const empKey = normalizeEmpNoKey(empNo);
@@ -309,24 +707,6 @@ export async function loadFieldAttendancePayload(selectedMonthParam) {
         }))
       : [{ teamId, projectId: '', from: joinDate, to: leaveDate }];
 
-    const fRounds = fieldRoundsByEmp.get(empKey);
-    const bRound = baseRoundMap.get(empKey);
-    if (fRounds && fRounds.length > 0) {
-      rounds[empNo] = fRounds;
-    } else if (bRound) {
-      rounds[empNo] = [
-        {
-          no: parseRoundNo(bRound.round_name),
-          start: String(bRound.start_date).slice(0, 10),
-          end: String(bRound.end_date).slice(0, 10),
-          auto: false,
-          editedBy: '기존 설정',
-        },
-      ];
-    } else {
-      rounds[empNo] = [getDefaultRoundForToday(today)];
-    }
-
     const baseStart = baseSch.start && !(baseSch.start === '08:00' && (!baseSch.end || baseSch.end === '17:00'))
       ? baseSch.start
       : '10:00';
@@ -349,84 +729,14 @@ export async function loadFieldAttendancePayload(selectedMonthParam) {
     };
   });
 
-  // Determine months to fetch from Supabase attendance logs
-  const monthSet = new Set([selectedMonth]);
-  Object.values(rounds).forEach((list) => {
-    list.forEach((r) => {
-      if (r.start <= today) {
-        const cappedEnd = r.end > today ? today : r.end;
-        listMonthsInRange(r.start, cappedEnd, 7).forEach((m) => monthSet.add(m));
-      }
-    });
-  });
-  const monthsToFetch = Array.from(monthSet).sort().slice(-8);
-
-  const monthResults = targetEmpNos.length
-    ? await Promise.all(
-        monthsToFetch.map((m) =>
-          fetchAttendanceLogs(m, { empNo: targetEmpNos, dashboardOnly: false, excludeLogs: false })
-        )
-      )
-    : [];
-
-  // Merge multi-month attendance data
-  const seenLogKey = new Set();
-  const rawLogs = [];
-  const rawLeaves = [];
-  const seenLeaveKey = new Set();
-  const corrections = [];
-  const seenCorrKey = new Set();
-  const overrides = [];
-  const seenOvKey = new Set();
-  const teamSchedulePatterns = [];
-  const seenPatKey = new Set();
-  const manualCheckins = [];
-  const seenManualId = new Set();
-
-  monthResults.forEach((res) => {
-    if (!res) return;
-    (res.logs || []).forEach((log) => {
-      const k = log.id ? `id:${log.id}` : `${log.empNo}_${log.logTime}_${log.eventType}`;
-      if (!seenLogKey.has(k)) {
-        seenLogKey.add(k);
-        rawLogs.push(log);
-      }
-    });
-    (res.leaves || []).forEach((lv) => {
-      const k = `${lv.empNo}_${lv.startDate}_${lv.endDate}_${lv.leaveCode}`;
-      if (!seenLeaveKey.has(k)) {
-        seenLeaveKey.add(k);
-        rawLeaves.push(lv);
-      }
-    });
-    (res.corrections || []).forEach((c) => {
-      const k = `${c.emp_no}_${c.work_date}`;
-      if (!seenCorrKey.has(k)) {
-        seenCorrKey.add(k);
-        corrections.push(c);
-      }
-    });
-    (res.overrides || []).forEach((o) => {
-      const k = `${o.emp_no}_${o.work_date}`;
-      if (!seenOvKey.has(k)) {
-        seenOvKey.add(k);
-        overrides.push(o);
-      }
-    });
-    (res.teamSchedulePatterns || []).forEach((p) => {
-      const k = `${p.dept_name}_${p.work_date}`;
-      if (!seenPatKey.has(k)) {
-        seenPatKey.add(k);
-        teamSchedulePatterns.push(p);
-      }
-    });
-    (res.manualCheckins || []).forEach((mc) => {
-      if (!seenManualId.has(mc.id)) {
-        seenManualId.add(mc.id);
-        manualCheckins.push(mc);
-      }
-    });
-  });
+  const {
+    rawLogs,
+    rawLeaves,
+    corrections,
+    overrides,
+    teamSchedulePatterns,
+    manualCheckins,
+  } = rangeData;
 
   // Build maps using exact app schedule & workDate logic
   const employeeDeptMap = new Map(members.map((m) => [m.id, m.dept || '']));
@@ -725,7 +1035,7 @@ export async function loadFieldAttendancePayload(selectedMonthParam) {
     msg: l.message || '',
   }));
 
-  return {
+  const payload = {
     today,
     selectedMonth,
     loadedMonths: monthsToFetch,
@@ -749,6 +1059,13 @@ export async function loadFieldAttendancePayload(selectedMonthParam) {
     missingFieldTables: Array.from(missingSet),
     migrationSql: missingSet.size > 0 ? getFieldAttendanceMigrationSql() : '',
   };
+
+  payloadCache.set(selectedMonth, {
+    payload,
+    expiresAt: Date.now() + PAYLOAD_CACHE_TTL_MS,
+  });
+
+  return payload;
 }
 
 async function appendFieldLog(supabase, actorName, message) {
@@ -760,6 +1077,11 @@ async function appendFieldLog(supabase, actorName, message) {
 }
 
 export async function executeFieldAttendanceAction(session, body) {
+  invalidateFieldAttendanceCache();
+  return runFieldAttendanceAction(session, body);
+}
+
+async function runFieldAttendanceAction(session, body) {
   const supabase = getAdminClient();
   const action = String(body?.action || '').trim();
   const p = body?.payload || {};

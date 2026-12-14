@@ -152,6 +152,7 @@ export default function FieldAttendanceAdminPage() {
   const [toasts, setToasts] = useState([]);
   const [hoverTip, setHoverTip] = useState({ visible: false, text: '', x: 0, y: 0 });
   const shellRef = useRef(null);
+  const rawServerRef = useRef(null);
 
   const notify = useCallback((msg) => {
     const id = `${Date.now()}_${Math.random()}`;
@@ -172,11 +173,15 @@ export default function FieldAttendanceAdminPage() {
 
   const monthKey = `${ym[0]}-${String(ym[1]).padStart(2, '0')}`;
 
-  const fetchData = useCallback(async (targetMonth) => {
+  const fetchData = useCallback(async (targetMonth, { force = false } = {}) => {
+    if (!force && rawServerRef.current?.loadedMonths?.includes(targetMonth)) {
+      return;
+    }
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(`/api/admin/field-attendance?month=${targetMonth}&t=${Date.now()}`, {
+      const url = `/api/admin/field-attendance?month=${targetMonth}${force ? '&refresh=1' : ''}&t=${Date.now()}`;
+      const res = await fetch(url, {
         cache: 'no-store',
         credentials: 'include',
       });
@@ -184,6 +189,7 @@ export default function FieldAttendanceAdminPage() {
       if (!res.ok || !json.success) {
         throw new Error(json.error || '데이터를 불러오지 못했습니다.');
       }
+      rawServerRef.current = json;
       setSessionUser(json.sessionUser || null);
       const merged = mergeOverlay(json);
       setDb(merged);
@@ -287,8 +293,12 @@ export default function FieldAttendanceAdminPage() {
         const ov = readOverlay();
         localFallbackFn(ov, json);
         writeOverlay(ov);
+        if (rawServerRef.current) {
+          setDb(mergeOverlay(rawServerRef.current));
+          return json;
+        }
       }
-      await fetchData(monthKey);
+      await fetchData(monthKey, { force: true });
       return json;
     },
     [fetchData, monthKey]
@@ -884,7 +894,7 @@ export default function FieldAttendanceAdminPage() {
               </button>
             )}
 
-            <button type="button" className="fa-btn sm" onClick={() => fetchData(monthKey)} disabled={loading}>
+            <button type="button" className="fa-btn sm" onClick={() => fetchData(monthKey, { force: true })} disabled={loading}>
               <RefreshCw size={14} />
               <span>새로고침</span>
             </button>
