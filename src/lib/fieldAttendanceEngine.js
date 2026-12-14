@@ -164,15 +164,27 @@ export const isActiveOn = (member, d) => {
   return joinOk && leaveOk;
 };
 
-export const segAt = (member, d) => {
+const assignedSegmentAt = (member, d) => {
   const list = member?.assign || [];
   for (let i = list.length - 1; i >= 0; i -= 1) {
     if ((!list[i].from || list[i].from <= d) && (!list[i].to || d <= list[i].to)) {
       return list[i];
     }
   }
-  return list[list.length - 1] || null;
+  return null;
 };
+
+export const segAt = (member, d) => assignedSegmentAt(member, d) || member?.assign?.at(-1) || null;
+
+// Shared notes must never fall back to the last team during an assignment gap.
+export function teamDayForMember(db, member, date) {
+  if (!isActiveOn(member, date)) return null;
+  const team = assignedSegmentAt(member, date)?.teamId;
+  const entry = team && db.teamDays?.[normalizeTeamKey(team)]?.[date];
+  const sch = entry?.sch?.trim();
+  const note = entry?.note?.trim();
+  return sch || note ? { sch, note } : null;
+}
 
 export const otBreakDeduct = (h, rule) => {
   if (rule !== 'break48') return h;

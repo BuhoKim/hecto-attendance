@@ -19,6 +19,7 @@ import {
   roundStatus,
   segAt,
   sortedRounds,
+  teamDayForMember,
   toMin,
   calcDayForMember,
 } from '@/lib/fieldAttendanceEngine';
@@ -62,8 +63,7 @@ export function DayDetailModal({
   const rs = r ? roundStatsForMember(db, member, r, today) : { bal: 0 };
   const canEdit = actor.id === member.id || actor.role === 'lead' || actor.role === 'admin';
   const isLead = actor.role === 'lead' || actor.role === 'admin';
-  const empSeg = segAt(member, date);
-  const td = empSeg ? (db.teamDays?.[empSeg.teamId] || {})[date] : null;
+  const td = teamDayForMember(db, member, date);
   const existingOverride = (db.dayOverrides?.[member.id] || {})[date];
 
   const [ovIn, setOvIn] = useState(c.sch ? c.sch.inTime : '10:00');
@@ -151,12 +151,10 @@ export function DayDetailModal({
         <b>{fh(rs.bal)}시간</b>
       </p>
 
-      {td && (td.sch || td.note) && (
-        <div className="fa-amber-banner" style={{ marginTop: 8, padding: '7px 11px', fontSize: 12.5 }}>
-          <span>
-            <b>팀 일정:</b> {td.sch || '-'}
-            {td.note ? <span className="fa-mute"> · {td.note}</span> : null}
-          </span>
+      {td && (
+        <div className="fa-team-day-detail">
+          {td.sch && <div><b>팀 일정</b> {td.sch}</div>}
+          {td.note && <div><b>특이사항</b> {td.note}</div>}
         </div>
       )}
 
@@ -1249,7 +1247,7 @@ export function TeamDayModal({ db, teamId, initDate, isLead, onClose, onSave }) 
         팀 일정 · 특이사항 <span className="fa-mute">· {teamId}</span>
       </h3>
       <p className="fa-small fa-subt">
-        {isLead ? '팀 근태 상단 팀 일정 줄에 표시할 일정과 특이사항(!)을 등록합니다.' : '팀장이 등록한 팀 일정과 특이사항입니다.'}
+        {isLead ? '일정과 특이사항은 팀 근태와 해당 날짜에 소속된 팀원의 내 근태 달력에 표시됩니다.' : '팀장이 등록한 팀 일정과 특이사항입니다.'}
       </p>
       <div className="fa-modal-box">
         <div className="fa-field-row">
@@ -1272,7 +1270,7 @@ export function TeamDayModal({ db, teamId, initDate, isLead, onClose, onSave }) 
         </div>
         <div className="fa-field-row">
           <label className="fa-label" style={{ flex: 1 }}>
-            팀 일정 <small className="fa-mute">(한 줄 · 상단 팀 일정 줄 표시)</small>
+            팀 일정 <small className="fa-mute">(한 줄 · 최대 40자)</small>
             <input
               className="fa-input"
               maxLength={40}

@@ -23,7 +23,12 @@ import {
   roundStatus,
   segAt,
   sortedRounds,
+  teamDayForMember,
 } from '@/lib/fieldAttendanceEngine';
+
+function teamDayTip(td) {
+  return [td?.sch && `[팀 일정] ${td.sch}`, td?.note && `[특이사항] ${td.note}`].filter(Boolean).join('\n');
+}
 
 /** Render a compact role/type badge when the member has a non-regular label (e.g. 팀장, 프리랜서). */
 function renderEmpTypeBadge(empType) {
@@ -594,6 +599,7 @@ export function MyAttendanceView({
             </button>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
               <span className="fa-badge cyan">휴가</span>
+              <span className="fa-badge green">팀 일정</span>
               <span className="fa-badge amber">+추가근무</span>
               <span className="fa-badge blue">-조정사용</span>
               <span className="fa-badge purple">근무시간 변경</span>
@@ -629,7 +635,8 @@ export function MyAttendanceView({
               const hn = getHolidayNameFromMaps(d, db.baseHolidays, db.customHolidays);
               const numColor = wd === 0 || hn ? 'var(--red)' : wd === 6 ? 'var(--blue)' : 'var(--text-1)';
               const topNote = c.memo || c.adjs[0]?.reason || c.appeal?.reason || '';
-              const tip = c.noteLines.join('\n');
+              const td = teamDayForMember(db, actor, d);
+              const tip = [teamDayTip(td), ...c.noteLines].filter(Boolean).join('\n');
 
               return (
                 <button
@@ -642,13 +649,19 @@ export function MyAttendanceView({
                     out ? 'is-out' : ''
                   } ${d === today ? 'is-today' : ''} ${c.active ? '' : 'is-inactive'}`}
                 >
-                  {tip && <span className="fa-memo-tri" aria-hidden="true" />}
+                  {c.noteLines.length > 0 && <span className="fa-memo-tri" aria-hidden="true" />}
                   <div className="fa-day-top">
                     <span className="fa-day-num" style={{ color: numColor }}>
                       {Number(d.slice(8))}
                     </span>
                     {hn && <span className="fa-day-hol">{hn}</span>}
                   </div>
+                  {td && (
+                    <span className="fa-badge green fa-day-team" aria-label={teamDayTip(td)}>
+                      <span>{td.sch || td.note}</span>
+                      {td.note && <b aria-hidden="true">!</b>}
+                    </span>
+                  )}
                   <div className="fa-day-chips">
                     {c.sch?.badge && (
                       <span className="fa-badge purple">{isMob ? c.sch.badge.replace(/^예외\s*/, '') : c.sch.badge}</span>
@@ -1220,7 +1233,7 @@ export function TeamAttendanceView({
                       </th>
                       {days.map((d) => {
                         const td = TD[d];
-                        const tip = td ? [td.sch ? `[팀 일정] ${td.sch}` : '', td.note ? `[특이사항] ${td.note}` : ''].filter(Boolean).join('\n') : '';
+                        const tip = teamDayTip(td);
                         const canClick = isLead || Boolean(td);
                         return (
                           <td
