@@ -23,7 +23,12 @@ export async function GET(request) {
     const { searchParams } = new URL(request.url);
     const month = searchParams.get('month') || '';
     const forceRefresh = searchParams.get('refresh') === '1';
-    const payload = await loadFieldAttendancePayload(month, { forceRefresh });
+    const scope = searchParams.get('scope') || 'month';
+    const monthsParam = searchParams.get('months') || '';
+    const requestedMonths = monthsParam
+      ? monthsParam.split(',').map((s) => s.trim()).filter(Boolean)
+      : null;
+    const payload = await loadFieldAttendancePayload(month, { forceRefresh, scope, requestedMonths });
 
     return NextResponse.json(
       {

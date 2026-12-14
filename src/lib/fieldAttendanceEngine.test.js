@@ -123,3 +123,31 @@ test('expiringForLead identifies unreserved expiring team members', () => {
   assert.equal(exp[0].nxt, null);
   assert.ok(nextRound(db.rounds, '20210008', '2026-12-14'));
 });
+
+test('roundStatsForMember handles leap-year and year-end boundaries with memoized cache', () => {
+  const db = baseDb();
+  const member = db.members[1];
+  db.caps[member.id] = {
+    '2024-02-29': { inTime: '10:00', outTime: '20:00' },
+    '2024-12-31': { inTime: '10:00', outTime: '20:30' },
+  };
+  const leapStats = roundStatsForMember(
+    db,
+    member,
+    { no: 1, start: '2024-02-28', end: '2024-03-02' },
+    '2026-12-14'
+  );
+  assert.equal(leapStats.ot, 1.0);
+  const yearEndStats = roundStatsForMember(
+    db,
+    member,
+    { no: 2, start: '2024-12-30', end: '2025-01-02' },
+    '2026-12-14'
+  );
+  assert.equal(yearEndStats.ot, 1.5);
+  // Cached repeat call returns identical result
+  assert.deepEqual(
+    roundStatsForMember(db, member, { no: 2, start: '2024-12-30', end: '2025-01-02' }, '2026-12-14'),
+    yearEndStats
+  );
+});

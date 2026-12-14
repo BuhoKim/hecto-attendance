@@ -124,8 +124,105 @@ export const otBreakDeduct = (h, rule) => {
 export const getHolidayNameFromMaps = (d, baseHolidays = {}, customHolidays = {}) =>
   customHolidays?.[d] || baseHolidays?.[d] || '';
 
+const DAYS_IN_MONTH = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const isLeapYear = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+const daysInMonth = (y, m) => (m === 2 && isLeapYear(y) ? 29 : DAYS_IN_MONTH[m]);
+
+const nextIsoDay = (s) => {
+  const y = Number(s.slice(0, 4));
+  const m = Number(s.slice(5, 7));
+  let d = Number(s.slice(8, 10)) + 1;
+  let nm = m;
+  let ny = y;
+  if (d > daysInMonth(ny, nm)) {
+    d = 1;
+    nm += 1;
+    if (nm > 12) {
+      nm = 1;
+      ny += 1;
+    }
+  }
+  return `${ny}-${pad2(nm)}-${pad2(d)}`;
+};
+
+const engineCacheMap = new WeakMap();
+
+function getEngineCache(db) {
+  if (!db || typeof db !== 'object') return null;
+  let cache = engineCacheMap.get(db);
+  if (cache) return cache;
+
+  const appealsByEmpDate = new Map();
+  const appeals = db.appeals || [];
+  for (let i = 0; i < appeals.length; i += 1) {
+    const a = appeals[i];
+    if (a.status === 'rejected') continue;
+    const key = `${a.empId}|${a.date}`;
+    if (!appealsByEmpDate.has(key)) appealsByEmpDate.set(key, a);
+  }
+
+  const adjsByEmpDate = new Map();
+  const adjRequests = db.adjRequests || [];
+  for (let i = 0; i < adjRequests.length; i += 1) {
+    const a = adjRequests[i];
+    if (a.status === 'rejected' || a.status === 'cancelled') continue;
+    const key = `${a.empId}|${a.date}`;
+    let list = adjsByEmpDate.get(key);
+    if (!list) {
+      list = [];
+      adjsByEmpDate.set(key, list);
+    }
+    list.push(a);
+  }
+
+  const periodByMember = new Map();
+  const periodByTeam = new Map();
+  const periodByProject = new Map();
+  const periodAll = db.periodSchedules || [];
+  for (let i = 0; i < periodAll.length; i += 1) {
+    const p = periodAll[i];
+    if (p.targetType === 'member') {
+      const bucket = periodByMember.get(p.targetId) || [];
+      bucket.push(p);
+      periodByMember.set(p.targetId, bucket);
+    } else if (p.targetType === 'team') {
+      const tKey = normalizeTeamKey(p.targetId);
+      const bucket = periodByTeam.get(tKey) || [];
+      bucket.push(p);
+      periodByTeam.set(tKey, bucket);
+    } else if (p.targetType === 'project') {
+      const bucket = periodByProject.get(p.targetId) || [];
+      bucket.push(p);
+      periodByProject.set(p.targetId, bucket);
+    }
+  }
+
+  cache = {
+    appealsByEmpDate,
+    adjsByEmpDate,
+    periodByMember,
+    periodByTeam,
+    periodByProject,
+    dayCache: new Map(),
+    roundStatsCache: new Map(),
+    dayKindCache: new Map(),
+  };
+  engineCacheMap.set(db, cache);
+  return cache;
+}
+
 export const getDayKind = (d, baseHolidays = {}, customHolidays = {}) =>
   isWeekend(d) ? 'off' : getHolidayNameFromMaps(d, baseHolidays, customHolidays) ? 'holiday' : 'work';
+
+const getDayKindCached = (cache, db, d) => {
+  if (!cache) return getDayKind(d, db.baseHolidays, db.customHolidays);
+  let k = cache.dayKindCache.get(d);
+  if (k === undefined) {
+    k = getDayKind(d, db.baseHolidays, db.customHolidays);
+    cache.dayKindCache.set(d, k);
+  }
+  return k;
+};
 
 export function resolveScheduleForMember(db, member, d) {
   const ov = (db.dayOverrides?.[member.id] || {})[d];
@@ -140,18 +237,37 @@ export function resolveScheduleForMember(db, member, d) {
   }
   if (ov && ov.removed) return null;
 
-  const kind = getDayKind(d, db.baseHolidays, db.customHolidays);
+  const cache = getEngineCache(db);
+  const kind = getDayKindCached(cache, db, d);
   const seg = segAt(member, d);
-  const periodList = (db.periodSchedules || []).filter((p) => {
-    if (p.start > d || (p.end && p.end < d)) return false;
-    if (p.weekdaysOnly && kind !== 'work') return false;
-    if (p.targetType === 'member') return p.targetId === member.id;
-    if (p.targetType === 'team') return seg && normalizeTeamKey(seg.teamId) === normalizeTeamKey(p.targetId);
-    if (p.targetType === 'project') return seg && seg.projectId === p.targetId;
-    return false;
-  });
-  if (periodList.length) {
-    const p = periodList[periodList.length - 1];
+
+  let matchedPeriod = null;
+  if (cache) {
+    const checkBucket = (list) => {
+      if (!list) return;
+      for (let i = 0; i < list.length; i += 1) {
+        const p = list[i];
+        if (p.start <= d && (!p.end || p.end >= d) && (!p.weekdaysOnly || kind === 'work')) {
+          matchedPeriod = p;
+        }
+      }
+    };
+    if (seg?.projectId) checkBucket(cache.periodByProject.get(seg.projectId));
+    if (seg?.teamId) checkBucket(cache.periodByTeam.get(normalizeTeamKey(seg.teamId)));
+    checkBucket(cache.periodByMember.get(member.id));
+  } else {
+    const periodList = (db.periodSchedules || []).filter((p) => {
+      if (p.start > d || (p.end && p.end < d)) return false;
+      if (p.weekdaysOnly && kind !== 'work') return false;
+      if (p.targetType === 'member') return p.targetId === member.id;
+      if (p.targetType === 'team') return seg && normalizeTeamKey(seg.teamId) === normalizeTeamKey(p.targetId);
+      if (p.targetType === 'project') return seg && seg.projectId === p.targetId;
+      return false;
+    });
+    if (periodList.length) matchedPeriod = periodList[periodList.length - 1];
+  }
+  if (matchedPeriod) {
+    const p = matchedPeriod;
     return {
       inTime: p.inTime,
       outTime: p.outTime,
@@ -176,15 +292,27 @@ export function resolveScheduleForMember(db, member, d) {
 }
 
 export function calcDayForMember(db, member, d, today) {
-  const kind = getDayKind(d, db.baseHolidays, db.customHolidays);
+  const cache = getEngineCache(db);
+  const cacheKey = cache ? `${member.id}|${d}|${today}` : '';
+  if (cache) {
+    const hit = cache.dayCache.get(cacheKey);
+    if (hit) return hit;
+  }
+
+  const kind = getDayKindCached(cache, db, d);
   const active = isActiveOn(member, d);
   const sch = active ? resolveScheduleForMember(db, member, d) : null;
   const leaves = (db.gwLeaves?.[member.id] || {})[d] || [];
   const caps = (db.caps?.[member.id] || {})[d] || null;
-  const appeal = (db.appeals || []).find((a) => a.empId === member.id && a.date === d && a.status !== 'rejected') || null;
-  const adjs = (db.adjRequests || []).filter(
-    (a) => a.empId === member.id && a.date === d && a.status !== 'rejected' && a.status !== 'cancelled'
-  );
+  const empDateKey = `${member.id}|${d}`;
+  const appeal = cache
+    ? cache.appealsByEmpDate.get(empDateKey) || null
+    : (db.appeals || []).find((a) => a.empId === member.id && a.date === d && a.status !== 'rejected') || null;
+  const adjs = cache
+    ? cache.adjsByEmpDate.get(empDateKey) || []
+    : (db.adjRequests || []).filter(
+        (a) => a.empId === member.id && a.date === d && a.status !== 'rejected' && a.status !== 'cancelled'
+      );
   const approvedAdj = adjs
     .filter((a) => a.status === 'approved' || a.status === 'cancel_pending')
     .reduce((s, a) => s + Number(a.hours || 0), 0);
@@ -257,7 +385,7 @@ export function calcDayForMember(db, member, d, today) {
     ...(memo ? [`[메모] ${memo}`] : []),
   ];
 
-  return {
+  const result = {
     d,
     kind,
     active,
@@ -280,17 +408,25 @@ export function calcDayForMember(db, member, d, today) {
     memo,
     noteLines,
   };
+  if (cache) cache.dayCache.set(cacheKey, result);
+  return result;
 }
 
 export function roundStatsForMember(db, member, round, today) {
   if (!round?.start || !round?.end) {
     return { ot: 0, used: 0, pending: 0, bal: 0, missing: 0 };
   }
+  const cache = getEngineCache(db);
+  const cacheKey = cache ? `${member.id}|${round.start}|${round.end}|${today}` : '';
+  if (cache) {
+    const hit = cache.roundStatsCache.get(cacheKey);
+    if (hit) return hit;
+  }
   let ot = 0;
   let used = 0;
   let pending = 0;
   let missing = 0;
-  for (let d = round.start; d <= round.end; d = addDays(d, 1)) {
+  for (let d = round.start; d <= round.end; d = nextIsoDay(d)) {
     if (!isActiveOn(member, d)) continue;
     const c = calcDayForMember(db, member, d, today);
     ot += c.ot;
@@ -298,7 +434,9 @@ export function roundStatsForMember(db, member, round, today) {
     pending += c.pendingAdj;
     if (c.missingOut && !c.appeal) missing += 1;
   }
-  return { ot, used, pending, bal: ot - used, missing };
+  const res = { ot, used, pending, bal: ot - used, missing };
+  if (cache) cache.roundStatsCache.set(cacheKey, res);
+  return res;
 }
 
 export function expiringForLead(db, actor, today, teamFilter = 'all') {

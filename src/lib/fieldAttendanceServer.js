@@ -42,10 +42,12 @@ import {
   normalizeTeamKey,
 } from './fieldAttendanceEngine';
 
-const PAYLOAD_CACHE_TTL_MS = 15 * 1000;
-const MISSING_TABLE_TTL_MS = 60 * 1000;
+const PAYLOAD_CACHE_TTL_MS = 60 * 1000;
+const MISSING_TABLE_TTL_MS = 10 * 60 * 1000;
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const payloadCache = new Map();
 const missingTableCache = new Map();
+let cachedMigrationSql = null;
 
 export function invalidateFieldAttendanceCache() {
   payloadCache.clear();
@@ -92,15 +94,18 @@ async function safeQuery(tableName, queryBuilder, missingSet) {
 }
 
 export function getFieldAttendanceMigrationSql() {
+  if (cachedMigrationSql !== null) return cachedMigrationSql;
   try {
     const sqlPath = path.join(process.cwd(), 'supabase', 'migrations', '20261214_create_field_attendance_tables.sql');
     if (fs.existsSync(sqlPath)) {
-      return fs.readFileSync(sqlPath, 'utf8');
+      cachedMigrationSql = fs.readFileSync(sqlPath, 'utf8');
+      return cachedMigrationSql;
     }
   } catch {
     // ignore
   }
-  return '';
+  cachedMigrationSql = '';
+  return cachedMigrationSql;
 }
 
 const getDefaultRoundForToday = (todayStr) => {
@@ -125,14 +130,9 @@ const parseKstHm = (value) => {
     if (raw.includes(' ')) return raw.split(' ')[1].slice(0, 5);
     return raw.slice(0, 5);
   }
-  const dt = new Date(raw);
-  if (Number.isNaN(dt.getTime())) return raw.slice(0, 5);
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Seoul',
-    hour12: false,
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(dt);
+  const ms = Date.parse(raw);
+  if (Number.isNaN(ms)) return raw.slice(0, 5);
+  return new Date(ms + KST_OFFSET_MS).toISOString().slice(11, 16);
 };
 
 const parseLeaveEntry = (leave) => {
@@ -213,18 +213,9 @@ const parseKstDateTime = (value) => {
     const normalized = raw.includes('T') ? raw : raw.replace(' ', 'T');
     return normalized.substring(0, 19).replace('T', ' ');
   }
-  const dt = new Date(raw);
-  if (Number.isNaN(dt.getTime())) return raw.slice(0, 19);
-  return new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'Asia/Seoul',
-    hour12: false,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).format(dt);
+  const ms = Date.parse(raw);
+  if (Number.isNaN(ms)) return raw.slice(0, 19);
+  return new Date(ms + KST_OFFSET_MS).toISOString().slice(0, 19).replace('T', ' ');
 };
 
 const formatATime = (aTime) => {
@@ -261,12 +252,34 @@ async function fetchRangeAttendanceData({ supabase, targetEmpNos, monthsToFetch,
   const sortedMonths = monthsToFetch.slice().sort();
   const firstMonth = sortedMonths[0];
   const lastMonth = sortedMonths[sortedMonths.length - 1];
-  const rangeFrom = addDays(`${firstMonth}-01`, -7);
+  const rangeFrom = addDays(`${firstMonth}-01`, -1);
   const lastMonthEnd = addDays(addMonths(`${lastMonth}-01`, 1), -1);
-  const rangeTo = addDays(lastMonthEnd > today ? lastMonthEnd : today, 7);
+  const rangeTo = addDays(lastMonthEnd > today ? lastMonthEnd : today, 1);
   const compactFrom = rangeFrom.replace(/-/g, '');
   const compactTo = rangeTo.replace(/-/g, '');
   const empChunks = chunkArray(targetEmpNos, 60);
+  const attendanceEmpChunks = chunkArray(targetEmpNos, 12);
+
+  const fetchAttendanceSlice = async (chunk, fromIso, toIso) => {
+    const pageSize = 1000;
+    const rows = [];
+    let from = 0;
+    while (true) {
+      const { data, error } = await supabase
+        .from('sa_attendance')
+        .select('id, emp_no, a_time, log_time, flag1, event_type')
+        .in('emp_no', chunk)
+        .gte('log_time', fromIso)
+        .lte('log_time', toIso)
+        .order('id', { ascending: true })
+        .range(from, from + pageSize - 1);
+      if (error) throw error;
+      rows.push(...(data || []));
+      if (!data || data.length < pageSize) break;
+      from += pageSize;
+    }
+    return rows;
+  };
 
   const fetchAttendanceForMonth = async (monthStr) => {
     const isSelected = monthStr === selectedMonth;
@@ -274,34 +287,23 @@ async function fetchRangeAttendanceData({ supabase, targetEmpNos, monthsToFetch,
     const isLast = monthStr === lastMonth;
     const mStart = `${monthStr}-01`;
     const mEnd = addDays(addMonths(mStart, 1), -1);
-    const padBefore = isSelected || isFirst ? -7 : -1;
-    const padAfter = isSelected || isLast ? 8 : 2;
-    const fromIso = `${addDays(mStart, padBefore)}T00:00:00+09:00`;
-    const toIso = `${addDays(mEnd, padAfter)}T23:59:59+09:00`;
-    const pageSize = 1000;
+    const padBefore = isSelected || isFirst ? -1 : 0;
+    const padAfter = isSelected || isLast ? 1 : 0;
+    const sliceStart = addDays(mStart, padBefore);
+    const sliceMid = `${monthStr}-15`;
+    const sliceMidNext = `${monthStr}-16`;
+    const sliceEnd = addDays(mEnd, padAfter);
+    const windows = [
+      [`${sliceStart}T00:00:00+09:00`, `${sliceMid}T23:59:59+09:00`],
+      [`${sliceMidNext}T00:00:00+09:00`, `${sliceEnd}T23:59:59+09:00`],
+    ];
 
-    const chunkRows = await Promise.all(
-      empChunks.map(async (chunk) => {
-        const rows = [];
-        let from = 0;
-        while (true) {
-          const { data, error } = await supabase
-            .from('sa_attendance')
-            .select('id, emp_no, a_time, log_time, flag1, event_type')
-            .in('emp_no', chunk)
-            .gte('log_time', fromIso)
-            .lte('log_time', toIso)
-            .order('log_time', { ascending: true })
-            .range(from, from + pageSize - 1);
-          if (error) throw error;
-          rows.push(...(data || []));
-          if (!data || data.length < pageSize) break;
-          from += pageSize;
-        }
-        return rows;
-      })
+    const sliceRows = await Promise.all(
+      windows.flatMap(([fromIso, toIso]) =>
+        attendanceEmpChunks.map((chunk) => fetchAttendanceSlice(chunk, fromIso, toIso))
+      )
     );
-    return chunkRows.flat();
+    return sliceRows.flat();
   };
 
   const fetchOverridesRange = async () => {
@@ -531,204 +533,7 @@ async function fetchRangeAttendanceData({ supabase, targetEmpNos, monthsToFetch,
   };
 }
 
-export async function loadFieldAttendancePayload(selectedMonthParam, { forceRefresh = false } = {}) {
-  const supabase = getAdminClient();
-  const today = getKstDateKey();
-  const selectedMonth = /^\d{4}-\d{2}$/.test(String(selectedMonthParam || ''))
-    ? selectedMonthParam
-    : getKstMonthKey();
-
-  if (forceRefresh) {
-    invalidateFieldAttendanceCache();
-  } else {
-    const cached = payloadCache.get(selectedMonth);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.payload;
-    }
-  }
-
-  const missingSet = new Set();
-
-  const [
-    empRes,
-    profileRes,
-    baseOvertimeRounds,
-    fieldProjects,
-    fieldAssignments,
-    fieldRounds,
-    fieldPeriodSchedules,
-    fieldAdjRequests,
-    fieldTeamDays,
-    fieldNotices,
-    fieldMemos,
-    fieldCustomHolidays,
-    fieldSettingsRows,
-    fieldLogs,
-  ] = await Promise.all([
-    supabase
-      .from('sa_employees')
-      .select('emp_no, name, dept, email, login_id, status, is_active, hr_state_code, hr_state_date')
-      .order('dept', { ascending: true })
-      .order('name', { ascending: true }),
-    supabase
-      .from('sa_profiles')
-      .select('id, emp_no, rank, position, is_admin'),
-    fetchEmployeeOvertimeRounds(null),
-    safeQuery('sa_field_projects', supabase.from('sa_field_projects').select('*').order('created_at', { ascending: true }), missingSet),
-    safeQuery('sa_field_member_assignments', supabase.from('sa_field_member_assignments').select('*').order('from_date', { ascending: true }), missingSet),
-    safeQuery('sa_field_rounds', supabase.from('sa_field_rounds').select('*').order('round_no', { ascending: true }), missingSet),
-    safeQuery('sa_field_period_schedules', supabase.from('sa_field_period_schedules').select('*').order('start_date', { ascending: true }), missingSet),
-    safeQuery('sa_field_adj_requests', supabase.from('sa_field_adj_requests').select('*').order('work_date', { ascending: false }), missingSet),
-    safeQuery('sa_field_team_days', supabase.from('sa_field_team_days').select('*').order('work_date', { ascending: true }), missingSet),
-    safeQuery('sa_field_notices', supabase.from('sa_field_notices').select('*').order('created_at', { ascending: false }), missingSet),
-    safeQuery('sa_field_memos', supabase.from('sa_field_memos').select('*'), missingSet),
-    safeQuery('sa_field_custom_holidays', supabase.from('sa_field_custom_holidays').select('*').order('holiday_date', { ascending: true }), missingSet),
-    safeQuery('sa_field_settings', supabase.from('sa_field_settings').select('*').eq('key', 'default'), missingSet),
-    safeQuery('sa_field_logs', supabase.from('sa_field_logs').select('*').order('created_at', { ascending: false }).limit(80), missingSet),
-  ]);
-
-  if (empRes.error) throw empRes.error;
-  if (profileRes.error) throw profileRes.error;
-
-  const profileByEmpNo = new Map();
-  (profileRes.data || []).forEach((p) => {
-    const key = normalizeEmpNoKey(p.emp_no);
-    if (key) profileByEmpNo.set(key, p);
-  });
-
-  const roundEmpSet = new Set((baseOvertimeRounds || []).map((r) => normalizeEmpNoKey(r.emp_no)));
-  const assignByEmp = new Map();
-  (fieldAssignments || []).forEach((row) => {
-    const key = normalizeEmpNoKey(row.emp_no);
-    if (!assignByEmp.has(key)) assignByEmp.set(key, []);
-    assignByEmp.get(key).push(row);
-  });
-
-  const rawExternalEmps = (empRes.data || []).filter((emp) => {
-    const empKey = normalizeEmpNoKey(emp.emp_no);
-    return isExternalBusinessDept(emp.dept) || roundEmpSet.has(empKey) || assignByEmp.has(empKey);
-  });
-
-  const targetEmpNos = rawExternalEmps.map((e) => String(e.emp_no).trim()).filter(Boolean);
-  const empNameByKey = new Map(rawExternalEmps.map((e) => [normalizeEmpNoKey(e.emp_no), e.name || '']));
-
-  const baseRoundMap = new Map();
-  (baseOvertimeRounds || []).forEach((r) => {
-    baseRoundMap.set(normalizeEmpNoKey(r.emp_no), r);
-  });
-
-  const fieldRoundsByEmp = new Map();
-  (fieldRounds || []).forEach((r) => {
-    const key = normalizeEmpNoKey(r.emp_no);
-    if (!fieldRoundsByEmp.has(key)) fieldRoundsByEmp.set(key, []);
-    fieldRoundsByEmp.get(key).push({
-      no: Number(r.round_no),
-      start: String(r.start_date).slice(0, 10),
-      end: String(r.end_date).slice(0, 10),
-      auto: Boolean(r.is_auto),
-      editedBy: r.edited_by || '관리자',
-    });
-  });
-
-  const rounds = {};
-  rawExternalEmps.forEach((emp) => {
-    const empNo = String(emp.emp_no).trim();
-    const empKey = normalizeEmpNoKey(empNo);
-    const fRounds = fieldRoundsByEmp.get(empKey);
-    const bRound = baseRoundMap.get(empKey);
-    if (fRounds && fRounds.length > 0) {
-      rounds[empNo] = fRounds;
-    } else if (bRound) {
-      rounds[empNo] = [
-        {
-          no: parseRoundNo(bRound.round_name),
-          start: String(bRound.start_date).slice(0, 10),
-          end: String(bRound.end_date).slice(0, 10),
-          auto: false,
-          editedBy: '기존 설정',
-        },
-      ];
-    } else {
-      rounds[empNo] = [getDefaultRoundForToday(today)];
-    }
-  });
-
-  // Determine months to fetch from Supabase attendance logs
-  const monthSet = new Set([selectedMonth]);
-  Object.values(rounds).forEach((list) => {
-    list.forEach((r) => {
-      if (r.start <= today) {
-        const cappedEnd = r.end > today ? today : r.end;
-        listMonthsInRange(r.start, cappedEnd, 7).forEach((m) => monthSet.add(m));
-      }
-    });
-  });
-  const monthsToFetch = Array.from(monthSet).sort().slice(-8);
-
-  const [employeeSchedules, rangeData] = await Promise.all([
-    targetEmpNos.length ? fetchEmployeeSchedules(targetEmpNos) : Promise.resolve([]),
-    fetchRangeAttendanceData({
-      supabase,
-      targetEmpNos,
-      monthsToFetch,
-      selectedMonth,
-      today,
-      empNameByKey,
-    }),
-  ]);
-  const employeeScheduleMap = buildEmployeeScheduleMap(employeeSchedules);
-
-  const members = rawExternalEmps.map((emp) => {
-    const empNo = String(emp.emp_no).trim();
-    const empKey = normalizeEmpNoKey(empNo);
-    const profile = profileByEmpNo.get(empKey) || {};
-    const teamId = normalizeTeamKey(emp.dept || '사업관리 1팀');
-    const isAdmin = isAdminRole(profile);
-    const isLead = isLeaderPosition(profile.position) || isExecutivePosition(profile.position);
-    const role = isAdmin ? 'admin' : isLead ? 'lead' : 'member';
-    const baseSch = employeeScheduleMap.get(empKey) || {};
-    const customAssigns = assignByEmp.get(empKey) || [];
-    const resigned = emp.status === 'resigned' || emp.is_active === false;
-    const leaveDate = customAssigns[0]?.leave_date
-      ? String(customAssigns[0].leave_date).slice(0, 10)
-      : resigned
-        ? String(emp.hr_state_date || today).slice(0, 10)
-        : null;
-    const joinDate = customAssigns[0]?.join_date
-      ? String(customAssigns[0].join_date).slice(0, 10)
-      : '2025-01-01';
-
-    const assign = customAssigns.length
-      ? customAssigns.map((a) => ({
-          teamId: normalizeTeamKey(a.team_name || teamId),
-          projectId: a.project_id || '',
-          from: String(a.from_date).slice(0, 10),
-          to: a.to_date ? String(a.to_date).slice(0, 10) : null,
-        }))
-      : [{ teamId, projectId: '', from: joinDate, to: leaveDate }];
-
-    const baseStart = baseSch.start && !(baseSch.start === '08:00' && (!baseSch.end || baseSch.end === '17:00'))
-      ? baseSch.start
-      : '10:00';
-    const baseEnd = baseStart === '10:00' ? '19:00' : (baseSch.end || '19:00');
-
-    return {
-      id: empNo,
-      empNo,
-      name: emp.name || empNo,
-      dept: emp.dept || teamId,
-      rank: profile.rank || '매니저',
-      position: profile.position || '',
-      empType: customAssigns[0]?.emp_type || (isLead ? '팀장' : isAdmin ? '관리자' : '정규직'),
-      role,
-      joinDate,
-      leaveDate,
-      baseScheduleStart: baseStart,
-      baseScheduleEnd: baseEnd,
-      assign,
-    };
-  });
-
+function buildAttendanceMapsFromRange({ rangeData, empRows, employeeSchedules }) {
   const {
     rawLogs,
     rawLeaves,
@@ -738,8 +543,9 @@ export async function loadFieldAttendancePayload(selectedMonthParam, { forceRefr
     manualCheckins,
   } = rangeData;
 
-  // Build maps using exact app schedule & workDate logic
-  const employeeDeptMap = new Map(members.map((m) => [m.id, m.dept || '']));
+  const employeeScheduleMap = buildEmployeeScheduleMap(employeeSchedules);
+  const employeeDeptMap = new Map(empRows.map((m) => [m.id, m.dept || '']));
+  const empByKey = new Map(empRows.map((m) => [normalizeEmpNoKey(m.id), m.id]));
   const overrideMap = buildScheduleOverrideMap(overrides);
   const teamPatternMap = buildTeamSchedulePatternMap(teamSchedulePatterns);
 
@@ -848,7 +654,6 @@ export async function loadFieldAttendancePayload(selectedMonthParam, { forceRefr
     });
   });
 
-  // Also include corrections that had no CAPS logs at all
   correctionMap.forEach((correctedOut, key) => {
     const [empNo, dateStr] = key.split('_');
     if (!caps[empNo]) caps[empNo] = {};
@@ -857,9 +662,7 @@ export async function loadFieldAttendancePayload(selectedMonthParam, { forceRefr
     }
   });
 
-  // Map leaves per empNo -> date
   const gwLeaves = {};
-  const empByKey = new Map(members.map((m) => [normalizeEmpNoKey(m.id), m.id]));
   rawLeaves.forEach((lv) => {
     const empId = empByKey.get(normalizeEmpNoKey(lv.empNo)) || String(lv.empNo).trim();
     if (!empId) return;
@@ -876,7 +679,6 @@ export async function loadFieldAttendancePayload(selectedMonthParam, { forceRefr
     }
   });
 
-  // Map overrides & existing [adjustment_deduction:X.X]
   const dayOverrides = {};
   const overrideDeductions = [];
   overrides.forEach((o) => {
@@ -908,7 +710,6 @@ export async function loadFieldAttendancePayload(selectedMonthParam, { forceRefr
     }
   });
 
-  // Map manual checkins -> appeals
   const appeals = manualCheckins
     .filter((mc) => {
       const t = String(mc.check_type || '');
@@ -934,6 +735,298 @@ export async function loadFieldAttendancePayload(selectedMonthParam, { forceRefr
         at: String(mc.created_at || dateStr).slice(0, 10),
       };
     });
+
+  return { caps, gwLeaves, dayOverrides, overrideDeductions, appeals, empByKey, employeeScheduleMap };
+}
+
+export async function loadFieldAttendancePayload(
+  selectedMonthParam,
+  { forceRefresh = false, scope = 'month', requestedMonths = null } = {}
+) {
+  const supabase = getAdminClient();
+  const today = getKstDateKey();
+  const selectedMonth = /^\d{4}-\d{2}$/.test(String(selectedMonthParam || ''))
+    ? selectedMonthParam
+    : getKstMonthKey();
+  const normalizedScope = scope === 'rest' || scope === 'full' ? scope : 'month';
+  const normalizedRequestedMonths = Array.isArray(requestedMonths)
+    ? Array.from(new Set(requestedMonths.filter((m) => /^\d{4}-\d{2}$/.test(String(m || ''))))).sort()
+    : [];
+  const cacheKey = `${normalizedScope}:${selectedMonth}:${normalizedScope === 'rest' ? normalizedRequestedMonths.join(',') : ''}`;
+
+  if (forceRefresh) {
+    invalidateFieldAttendanceCache();
+  } else {
+    const cached = payloadCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.payload;
+    }
+  }
+
+  const missingSet = new Set();
+
+  if (normalizedScope === 'rest') {
+    if (!normalizedRequestedMonths.length) {
+      return {
+        partial: true,
+        loadedMonths: [],
+        pendingMonths: [],
+        caps: {},
+        gwLeaves: {},
+        dayOverrides: {},
+        appeals: [],
+        overrideDeductions: [],
+      };
+    }
+
+    const [empRes, profileRes, baseOvertimeRounds, employeeSchedules, fieldAssignments] = await Promise.all([
+      supabase
+        .from('sa_employees')
+        .select('emp_no, name, dept, status, is_active, hr_state_date'),
+      supabase
+        .from('sa_profiles')
+        .select('id, emp_no, rank, position, is_admin'),
+      fetchEmployeeOvertimeRounds(null),
+      fetchEmployeeSchedules(null),
+      safeQuery('sa_field_member_assignments', supabase.from('sa_field_member_assignments').select('emp_no'), missingSet),
+    ]);
+
+    if (empRes.error) throw empRes.error;
+    if (profileRes.error) throw profileRes.error;
+
+    const roundEmpSet = new Set((baseOvertimeRounds || []).map((r) => normalizeEmpNoKey(r.emp_no)));
+    const assignEmpSet = new Set((fieldAssignments || []).map((row) => normalizeEmpNoKey(row.emp_no)));
+    const rawExternalEmps = (empRes.data || []).filter((emp) => {
+      const empKey = normalizeEmpNoKey(emp.emp_no);
+      return isExternalBusinessDept(emp.dept) || roundEmpSet.has(empKey) || assignEmpSet.has(empKey);
+    });
+    const targetEmpNos = rawExternalEmps.map((e) => String(e.emp_no).trim()).filter(Boolean);
+    const empNameByKey = new Map(rawExternalEmps.map((e) => [normalizeEmpNoKey(e.emp_no), e.name || '']));
+    const empRows = rawExternalEmps.map((e) => ({ id: String(e.emp_no).trim(), dept: e.dept || '' }));
+
+    const rangeData = await fetchRangeAttendanceData({
+      supabase,
+      targetEmpNos,
+      monthsToFetch: normalizedRequestedMonths,
+      selectedMonth,
+      today,
+      empNameByKey,
+    });
+
+    const { caps, gwLeaves, dayOverrides, overrideDeductions, appeals } = buildAttendanceMapsFromRange({
+      rangeData,
+      empRows,
+      employeeSchedules,
+    });
+
+    const restPayload = {
+      partial: true,
+      isRestPatch: true,
+      loadedMonths: normalizedRequestedMonths,
+      pendingMonths: [],
+      caps,
+      gwLeaves,
+      dayOverrides,
+      appeals,
+      overrideDeductions,
+    };
+
+    payloadCache.set(cacheKey, {
+      payload: restPayload,
+      expiresAt: Date.now() + PAYLOAD_CACHE_TTL_MS,
+    });
+    return restPayload;
+  }
+
+  const [
+    empRes,
+    profileRes,
+    baseOvertimeRounds,
+    employeeSchedules,
+    fieldProjects,
+    fieldAssignments,
+    fieldRounds,
+    fieldPeriodSchedules,
+    fieldAdjRequests,
+    fieldTeamDays,
+    fieldNotices,
+    fieldMemos,
+    fieldCustomHolidays,
+    fieldSettingsRows,
+    fieldLogs,
+  ] = await Promise.all([
+    supabase
+      .from('sa_employees')
+      .select('emp_no, name, dept, status, is_active, hr_state_date')
+      .order('dept', { ascending: true })
+      .order('name', { ascending: true }),
+    supabase
+      .from('sa_profiles')
+      .select('id, emp_no, rank, position, is_admin'),
+    fetchEmployeeOvertimeRounds(null),
+    fetchEmployeeSchedules(null),
+    safeQuery('sa_field_projects', supabase.from('sa_field_projects').select('*').order('created_at', { ascending: true }), missingSet),
+    safeQuery('sa_field_member_assignments', supabase.from('sa_field_member_assignments').select('*').order('from_date', { ascending: true }), missingSet),
+    safeQuery('sa_field_rounds', supabase.from('sa_field_rounds').select('*').order('round_no', { ascending: true }), missingSet),
+    safeQuery('sa_field_period_schedules', supabase.from('sa_field_period_schedules').select('*').order('start_date', { ascending: true }), missingSet),
+    safeQuery('sa_field_adj_requests', supabase.from('sa_field_adj_requests').select('*').order('work_date', { ascending: false }), missingSet),
+    safeQuery('sa_field_team_days', supabase.from('sa_field_team_days').select('*').order('work_date', { ascending: true }), missingSet),
+    safeQuery('sa_field_notices', supabase.from('sa_field_notices').select('*').order('created_at', { ascending: false }), missingSet),
+    safeQuery('sa_field_memos', supabase.from('sa_field_memos').select('*'), missingSet),
+    safeQuery('sa_field_custom_holidays', supabase.from('sa_field_custom_holidays').select('*').order('holiday_date', { ascending: true }), missingSet),
+    safeQuery('sa_field_settings', supabase.from('sa_field_settings').select('*').eq('key', 'default'), missingSet),
+    safeQuery('sa_field_logs', supabase.from('sa_field_logs').select('*').order('created_at', { ascending: false }).limit(80), missingSet),
+  ]);
+
+  if (empRes.error) throw empRes.error;
+  if (profileRes.error) throw profileRes.error;
+
+  const profileByEmpNo = new Map();
+  (profileRes.data || []).forEach((p) => {
+    const key = normalizeEmpNoKey(p.emp_no);
+    if (key) profileByEmpNo.set(key, p);
+  });
+
+  const roundEmpSet = new Set((baseOvertimeRounds || []).map((r) => normalizeEmpNoKey(r.emp_no)));
+  const assignByEmp = new Map();
+  (fieldAssignments || []).forEach((row) => {
+    const key = normalizeEmpNoKey(row.emp_no);
+    if (!assignByEmp.has(key)) assignByEmp.set(key, []);
+    assignByEmp.get(key).push(row);
+  });
+
+  const rawExternalEmps = (empRes.data || []).filter((emp) => {
+    const empKey = normalizeEmpNoKey(emp.emp_no);
+    return isExternalBusinessDept(emp.dept) || roundEmpSet.has(empKey) || assignByEmp.has(empKey);
+  });
+
+  const targetEmpNos = rawExternalEmps.map((e) => String(e.emp_no).trim()).filter(Boolean);
+  const empNameByKey = new Map(rawExternalEmps.map((e) => [normalizeEmpNoKey(e.emp_no), e.name || '']));
+
+  const baseRoundMap = new Map();
+  (baseOvertimeRounds || []).forEach((r) => {
+    baseRoundMap.set(normalizeEmpNoKey(r.emp_no), r);
+  });
+
+  const fieldRoundsByEmp = new Map();
+  (fieldRounds || []).forEach((r) => {
+    const key = normalizeEmpNoKey(r.emp_no);
+    if (!fieldRoundsByEmp.has(key)) fieldRoundsByEmp.set(key, []);
+    fieldRoundsByEmp.get(key).push({
+      no: Number(r.round_no),
+      start: String(r.start_date).slice(0, 10),
+      end: String(r.end_date).slice(0, 10),
+      auto: Boolean(r.is_auto),
+      editedBy: r.edited_by || '관리자',
+    });
+  });
+
+  const rounds = {};
+  rawExternalEmps.forEach((emp) => {
+    const empNo = String(emp.emp_no).trim();
+    const empKey = normalizeEmpNoKey(empNo);
+    const fRounds = fieldRoundsByEmp.get(empKey);
+    const bRound = baseRoundMap.get(empKey);
+    if (fRounds && fRounds.length > 0) {
+      rounds[empNo] = fRounds;
+    } else if (bRound) {
+      rounds[empNo] = [
+        {
+          no: parseRoundNo(bRound.round_name),
+          start: String(bRound.start_date).slice(0, 10),
+          end: String(bRound.end_date).slice(0, 10),
+          auto: false,
+          editedBy: '기존 설정',
+        },
+      ];
+    } else {
+      rounds[empNo] = [getDefaultRoundForToday(today)];
+    }
+  });
+
+  // Determine active round months; on initial scope='month', only fetch selectedMonth first
+  const monthSet = new Set([selectedMonth]);
+  Object.values(rounds).forEach((list) => {
+    const sorted = list.slice().sort((a, b) => String(a.start || '').localeCompare(String(b.start || '')));
+    const active =
+      sorted.find((r) => r.start <= today && today <= r.end) ||
+      sorted.filter((r) => r.end < today).slice(-1)[0] ||
+      sorted[0];
+    if (active && active.start <= today) {
+      const cappedEnd = active.end > today ? today : active.end;
+      listMonthsInRange(active.start, cappedEnd, 6).forEach((m) => monthSet.add(m));
+    }
+  });
+  const allNeededMonths = Array.from(monthSet).sort().slice(-6);
+  const monthsToFetch = normalizedScope === 'month' ? [selectedMonth] : allNeededMonths;
+  const pendingMonths = allNeededMonths.filter((m) => !monthsToFetch.includes(m));
+
+  const rangeData = await fetchRangeAttendanceData({
+    supabase,
+    targetEmpNos,
+    monthsToFetch,
+    selectedMonth,
+    today,
+    empNameByKey,
+  });
+
+  const preliminaryMaps = buildAttendanceMapsFromRange({
+    rangeData,
+    empRows: rawExternalEmps.map((e) => ({ id: String(e.emp_no).trim(), dept: e.dept || '' })),
+    employeeSchedules,
+  });
+  const { caps, gwLeaves, dayOverrides, overrideDeductions, appeals, empByKey, employeeScheduleMap } = preliminaryMaps;
+
+  const members = rawExternalEmps.map((emp) => {
+    const empNo = String(emp.emp_no).trim();
+    const empKey = normalizeEmpNoKey(empNo);
+    const profile = profileByEmpNo.get(empKey) || {};
+    const teamId = normalizeTeamKey(emp.dept || '사업관리 1팀');
+    const isAdmin = isAdminRole(profile);
+    const isLead = isLeaderPosition(profile.position) || isExecutivePosition(profile.position);
+    const role = isAdmin ? 'admin' : isLead ? 'lead' : 'member';
+    const baseSch = employeeScheduleMap.get(empKey) || {};
+    const customAssigns = assignByEmp.get(empKey) || [];
+    const resigned = emp.status === 'resigned' || emp.is_active === false;
+    const leaveDate = customAssigns[0]?.leave_date
+      ? String(customAssigns[0].leave_date).slice(0, 10)
+      : resigned
+        ? String(emp.hr_state_date || today).slice(0, 10)
+        : null;
+    const joinDate = customAssigns[0]?.join_date
+      ? String(customAssigns[0].join_date).slice(0, 10)
+      : '2025-01-01';
+
+    const assign = customAssigns.length
+      ? customAssigns.map((a) => ({
+          teamId: normalizeTeamKey(a.team_name || teamId),
+          projectId: a.project_id || '',
+          from: String(a.from_date).slice(0, 10),
+          to: a.to_date ? String(a.to_date).slice(0, 10) : null,
+        }))
+      : [{ teamId, projectId: '', from: joinDate, to: leaveDate }];
+
+    const baseStart = baseSch.start && !(baseSch.start === '08:00' && (!baseSch.end || baseSch.end === '17:00'))
+      ? baseSch.start
+      : '10:00';
+    const baseEnd = baseStart === '10:00' ? '19:00' : (baseSch.end || '19:00');
+
+    return {
+      id: empNo,
+      empNo,
+      name: emp.name || empNo,
+      dept: emp.dept || teamId,
+      rank: profile.rank || '매니저',
+      position: profile.position || '',
+      empType: customAssigns[0]?.emp_type || (isLead ? '팀장' : isAdmin ? '관리자' : '정규직'),
+      role,
+      joinDate,
+      leaveDate,
+      baseScheduleStart: baseStart,
+      baseScheduleEnd: baseEnd,
+      assign,
+    };
+  });
 
   // Map field adj requests + merge overrideDeductions where no field adj exists
   const adjRequests = (fieldAdjRequests || []).map((r) => ({
@@ -1039,6 +1132,8 @@ export async function loadFieldAttendancePayload(selectedMonthParam, { forceRefr
     today,
     selectedMonth,
     loadedMonths: monthsToFetch,
+    pendingMonths,
+    partial: pendingMonths.length > 0,
     teams: FIELD_TEAMS,
     projects,
     members,
@@ -1060,7 +1155,7 @@ export async function loadFieldAttendancePayload(selectedMonthParam, { forceRefr
     migrationSql: missingSet.size > 0 ? getFieldAttendanceMigrationSql() : '',
   };
 
-  payloadCache.set(selectedMonth, {
+  payloadCache.set(cacheKey, {
     payload,
     expiresAt: Date.now() + PAYLOAD_CACHE_TTL_MS,
   });

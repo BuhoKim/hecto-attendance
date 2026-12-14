@@ -33,6 +33,91 @@ import {
 } from '@/components/field-attendance/FieldModals';
 
 const OVERLAY_STORAGE_KEY = 'hecto-field-attendance-local-overlay-v1';
+const SESSION_CACHE_KEY = 'hecto-field-attendance-cache-v2';
+const SESSION_CACHE_TTL_MS = 3 * 60 * 1000;
+
+function readSessionCache(monthKey) {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(SESSION_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.expiresAt < Date.now()) return null;
+    if (!parsed.data?.loadedMonths?.includes(monthKey)) return null;
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionCache(data) {
+  if (typeof window === 'undefined' || !data) return;
+  try {
+    sessionStorage.setItem(
+      SESSION_CACHE_KEY,
+      JSON.stringify({ savedAt: Date.now(), expiresAt: Date.now() + SESSION_CACHE_TTL_MS, data })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function clearSessionCache() {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.removeItem(SESSION_CACHE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function mergeEmpDateDict(prevDict = {}, nextDict = {}) {
+  const out = { ...prevDict };
+  Object.entries(nextDict || {}).forEach(([empId, dateMap]) => {
+    out[empId] = { ...(out[empId] || {}), ...(dateMap || {}) };
+  });
+  return out;
+}
+
+function mergeServerPayloads(prev, incoming) {
+  if (!prev) return incoming;
+  const loadedMonths = Array.from(
+    new Set([...(prev.loadedMonths || []), ...(incoming.loadedMonths || [])])
+  ).sort();
+
+  const appealMap = new Map((prev.appeals || []).map((a) => [a.id, a]));
+  (incoming.appeals || []).forEach((a) => appealMap.set(a.id, a));
+
+  const adjRequests = [...(incoming.adjRequests || prev.adjRequests || [])];
+  if (Array.isArray(incoming.overrideDeductions) && incoming.overrideDeductions.length) {
+    const activeKeys = new Set(
+      adjRequests
+        .filter((a) => a.status !== 'cancelled' && a.status !== 'rejected')
+        .map((a) => `${a.empId}_${a.date}`)
+    );
+    const idSet = new Set(adjRequests.map((a) => a.id));
+    incoming.overrideDeductions.forEach((od) => {
+      if (!idSet.has(od.id) && !activeKeys.has(`${od.empId}_${od.date}`)) {
+        adjRequests.push(od);
+        idSet.add(od.id);
+      }
+    });
+  }
+
+  return {
+    ...prev,
+    ...(incoming.isRestPatch ? {} : incoming),
+    loadedMonths,
+    pendingMonths: incoming.isRestPatch
+      ? (prev.pendingMonths || []).filter((m) => !loadedMonths.includes(m))
+      : incoming.pendingMonths || [],
+    caps: mergeEmpDateDict(prev.caps, incoming.caps),
+    gwLeaves: mergeEmpDateDict(prev.gwLeaves, incoming.gwLeaves),
+    dayOverrides: mergeEmpDateDict(prev.dayOverrides, incoming.dayOverrides),
+    appeals: Array.from(appealMap.values()),
+    adjRequests,
+  };
+}
 
 function readOverlay() {
   if (typeof window === 'undefined') return {};
@@ -124,6 +209,7 @@ export default function FieldAttendanceAdminPage() {
   const [db, setDb] = useState(null);
   const [sessionUser, setSessionUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [hydratingHistory, setHydratingHistory] = useState(false);
   const [error, setError] = useState('');
 
   const [ym, setYm] = useState(() => {
@@ -153,6 +239,7 @@ export default function FieldAttendanceAdminPage() {
   const [hoverTip, setHoverTip] = useState({ visible: false, text: '', x: 0, y: 0 });
   const shellRef = useRef(null);
   const rawServerRef = useRef(null);
+  const fetchSeqRef = useRef(0);
 
   const notify = useCallback((msg) => {
     const id = `${Date.now()}_${Math.random()}`;
@@ -173,45 +260,101 @@ export default function FieldAttendanceAdminPage() {
 
   const monthKey = `${ym[0]}-${String(ym[1]).padStart(2, '0')}`;
 
-  const fetchData = useCallback(async (targetMonth, { force = false } = {}) => {
-    if (!force && rawServerRef.current?.loadedMonths?.includes(targetMonth)) {
-      return;
-    }
-    setLoading(true);
-    setError('');
-    try {
-      const url = `/api/admin/field-attendance?month=${targetMonth}${force ? '&refresh=1' : ''}&t=${Date.now()}`;
-      const res = await fetch(url, {
-        cache: 'no-store',
-        credentials: 'include',
+  const applyServerSnapshot = useCallback((snapshot) => {
+    rawServerRef.current = snapshot;
+    if (snapshot?.sessionUser) setSessionUser(snapshot.sessionUser);
+    const merged = mergeOverlay(snapshot);
+    setDb(merged);
+    if (merged?.members?.length) {
+      setActiveTeamId((cur) => {
+        const valid = (merged.teams || []).some((t) => t.id === cur);
+        if (valid) return cur;
+        return normalizeTeamKey(merged.members[0].dept || '사업관리 1팀');
       });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.error || '데이터를 불러오지 못했습니다.');
-      }
-      rawServerRef.current = json;
-      setSessionUser(json.sessionUser || null);
-      const merged = mergeOverlay(json);
-      setDb(merged);
-      if (merged?.members?.length) {
-        setActiveTeamId((cur) => {
-          const valid = (merged.teams || []).some((t) => t.id === cur);
-          if (valid) return cur;
-          return normalizeTeamKey(merged.members[0].dept || '사업관리 1팀');
-        });
-      }
-    } catch (err) {
-      setError(err.message || '데이터 조회 중 오류가 발생했습니다.');
-    } finally {
-      setLoading(false);
     }
+    writeSessionCache(snapshot);
   }, []);
 
+  const fetchData = useCallback(
+    async (targetMonth, { force = false, background = false } = {}) => {
+      if (!force && !background && rawServerRef.current?.loadedMonths?.includes(targetMonth)) {
+        return;
+      }
+
+      if (!force && !background && !rawServerRef.current) {
+        const cached = readSessionCache(targetMonth);
+        if (cached) {
+          applyServerSnapshot(cached);
+          setLoading(false);
+          background = true;
+        }
+      }
+
+      const seq = ++fetchSeqRef.current;
+      if (!background && !rawServerRef.current) setLoading(true);
+      setError('');
+
+      try {
+        const url = `/api/admin/field-attendance?month=${targetMonth}&scope=month${force ? '&refresh=1' : ''}&t=${Date.now()}`;
+        const res = await fetch(url, {
+          cache: 'no-store',
+          credentials: 'include',
+        });
+        const json = await res.json();
+        if (!res.ok || !json.success) {
+          throw new Error(json.error || '데이터를 불러오지 못했습니다.');
+        }
+        if (seq !== fetchSeqRef.current) return;
+
+        const baseSnapshot = force ? json : mergeServerPayloads(rawServerRef.current, json);
+        applyServerSnapshot(baseSnapshot);
+        setLoading(false);
+
+        const pending = (json.pendingMonths || []).filter(
+          (m) => force || !baseSnapshot.loadedMonths?.includes(m)
+        );
+        if (pending.length > 0) {
+          setHydratingHistory(true);
+          try {
+            const restUrl = `/api/admin/field-attendance?month=${targetMonth}&scope=rest&months=${encodeURIComponent(
+              pending.join(',')
+            )}${force ? '&refresh=1' : ''}&t=${Date.now()}`;
+            const restRes = await fetch(restUrl, {
+              cache: 'no-store',
+              credentials: 'include',
+            });
+            const restJson = await restRes.json();
+            if (restRes.ok && restJson.success && seq === fetchSeqRef.current) {
+              const combined = mergeServerPayloads(rawServerRef.current, restJson);
+              applyServerSnapshot(combined);
+            }
+          } catch {
+            // background hydration failure does not block rendered current month
+          } finally {
+            if (seq === fetchSeqRef.current) setHydratingHistory(false);
+          }
+        } else {
+          setHydratingHistory(false);
+        }
+      } catch (err) {
+        if (!background || !rawServerRef.current) {
+          setError(err.message || '데이터 조회 중 오류가 발생했습니다.');
+        }
+      } finally {
+        if (seq === fetchSeqRef.current) setLoading(false);
+      }
+    },
+    [applyServerSnapshot]
+  );
+
   useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchData(monthKey);
-    }, 0);
-    return () => clearTimeout(timer);
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) fetchData(monthKey);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [fetchData, monthKey]);
 
   // Hover tooltip delegation
@@ -294,10 +437,12 @@ export default function FieldAttendanceAdminPage() {
         localFallbackFn(ov, json);
         writeOverlay(ov);
         if (rawServerRef.current) {
+          clearSessionCache();
           setDb(mergeOverlay(rawServerRef.current));
           return json;
         }
       }
+      clearSessionCache();
       await fetchData(monthKey, { force: true });
       return json;
     },
@@ -833,9 +978,11 @@ export default function FieldAttendanceAdminPage() {
           <div className="fa-db-pill">
             <span className={`fa-status-dot ${db?.missingFieldTables?.length ? 'warn' : ''}`} />
             <span>
-              {db?.missingFieldTables?.length
-                ? '캡스·휴가·차수 DB 연동됨 (확장 테이블 일부 로컬 폴백)'
-                : 'Supabase 전체 실시간 연동'}
+              {hydratingHistory
+                ? '이전 월 차수 합산 중...'
+                : db?.missingFieldTables?.length
+                  ? '캡스·휴가·차수 DB 연동됨 (확장 테이블 일부 로컬 폴백)'
+                  : 'Supabase 전체 실시간 연동'}
             </span>
             {db?.missingFieldTables?.length > 0 && (
               <button
