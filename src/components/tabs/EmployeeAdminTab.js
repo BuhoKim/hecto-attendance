@@ -343,6 +343,9 @@ function EmployeeAdminTab({
                           style={{ ...regSelectStyle, width: '100%', padding: '8px 10px' }}
                         >
                           <option value="">선택</option>
+                          {(draft.rank ?? emp.rank) && !rankOptions.includes(draft.rank ?? emp.rank) && (
+                            <option value={draft.rank ?? emp.rank}>{draft.rank ?? emp.rank}</option>
+                          )}
                           {rankOptions.map((rank) => (
                             <option key={rank} value={rank}>{rank}</option>
                           ))}

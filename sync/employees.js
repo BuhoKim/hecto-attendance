@@ -15,6 +15,11 @@ const {
   upsertEmployeesWithPositionFallback,
   syncProfilePositions,
 } = require('./employeePosition');
+const { getAccessToken } = require('./naverWorks');
+const {
+  fetchNaverWorksRankLookup,
+  enrichRecordsWithNaverRanks,
+} = require('../src/lib/employeeRankRules.cjs');
 
 const MY_COMPANY_CODE = process.env.MY_COMPANY_CODE || '1600';
 
@@ -118,10 +123,35 @@ async function runSync() {
       };
     });
 
-    await upsertEmployeesWithPositionFallback(supabase, records);
-    const updatedPositions = await syncProfilePositions(supabase, records);
+    let finalRecords = records;
+    let matchedRanks = 0;
+    try {
+      const rankLookup = await fetchNaverWorksRankLookup(getAccessToken);
+      if (rankLookup) {
+        const enriched = enrichRecordsWithNaverRanks(records, rankLookup);
+        finalRecords = enriched.records;
+        matchedRanks = enriched.matchedCount;
+      } else {
+        log('WARN', '네이버웍스 설정이 없어 직급 동기화를 건너뛰었습니다.');
+      }
+    } catch (rankErr) {
+      log('WARN', '네이버웍스 직급 조회 실패 (나머지 동기화는 계속 진행)', rankErr.message || String(rankErr));
+    }
 
-    log('INFO', `임직원 동기화 완료 (${((Date.now() - start) / 1000).toFixed(1)}s)`, `직원 ${records.length}명, 프로필 직책 ${updatedPositions}명 반영`);
+    const upsertRes = await upsertEmployeesWithPositionFallback(supabase, finalRecords);
+    if (!upsertRes.positionColumnsSaved || !upsertRes.rankColumnSaved) {
+      const skipped = [!upsertRes.positionColumnsSaved && 'position', !upsertRes.rankColumnSaved && 'rank']
+        .filter(Boolean)
+        .join(', ');
+      log('WARN', `sa_employees에 ${skipped} 컬럼이 없어 일부 직책·직급 저장을 건너뛰었습니다 (Supabase SQL 실행 필요).`);
+    }
+    const updatedPositions = await syncProfilePositions(supabase, finalRecords);
+
+    log(
+      'INFO',
+      `임직원 동기화 완료 (${((Date.now() - start) / 1000).toFixed(1)}s)`,
+      `직원 ${finalRecords.length}명, 직급 ${matchedRanks}명 매칭, 프로필 직책·직급 ${updatedPositions}명 반영`
+    );
 
   } catch (err) {
     log('ERROR', '동기화 실패', err.message || String(err));

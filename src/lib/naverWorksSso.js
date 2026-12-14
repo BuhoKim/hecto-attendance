@@ -110,7 +110,7 @@ export function setSessionCookies(response, { session, employee, profile }) {
   response.cookies.set('user-login-id', employee.login_id || '', publicOpts);
   response.cookies.set('user-is-admin', String(isAdmin), publicOpts);
   response.cookies.set('user-position', encodeURIComponent(position), publicOpts);
-  response.cookies.set('user-rank', encodeURIComponent(profile.rank || ''), publicOpts);
+  response.cookies.set('user-rank', encodeURIComponent(profile.rank || employee.rank || ''), publicOpts);
   response.cookies.set('user-name', encodeURIComponent(employee.name || ''), publicOpts);
   response.cookies.set('user-team', encodeURIComponent(employee.dept || ''), publicOpts);
   response.cookies.delete(SSO_STATE_COOKIE);

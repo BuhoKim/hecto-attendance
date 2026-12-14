@@ -138,7 +138,7 @@ export async function verifySession(request) {
     position: resolvedPosition,
     team: employee?.dept || (isMaster ? '시스템 관리' : ''),
     dept: employee?.dept || (isMaster ? '시스템 관리' : ''),
-    rank: profile.rank || '',
+    rank: profile.rank || employee?.rank || '',
     companyCode: '1600',
     mustChangePassword: !!profile.must_change_password,
   };

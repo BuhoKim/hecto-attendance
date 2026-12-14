@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS SA_employees (
   hr_state_date    DATE,
   hr_position_code VARCHAR(10),
   position         VARCHAR(50),
+  rank             VARCHAR(50),
   synced_at        TIMESTAMPTZ DEFAULT NOW()
 );
 

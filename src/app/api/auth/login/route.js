@@ -138,7 +138,7 @@ export async function POST(request) {
       ? masterRequested
       : isAdminRole(profile || {});
     const position = employeeMode ? '' : (profile?.position || matchedEmp?.position || '');
-    const rank = employeeMode ? '' : (profile?.rank || '');
+    const rank = employeeMode ? '' : (profile?.rank || matchedEmp?.rank || '');
     const isLeader = Boolean(resolvedIsAdmin || isLeaderOrExecutivePosition(position));
 
     // 부트스트랩 프로필 생성

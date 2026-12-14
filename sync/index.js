@@ -9,7 +9,7 @@
 const { loadSyncEnv } = require('./loadEnv');
 const mysql = require('mysql2/promise');
 const { createSyncSupabaseClient } = require('./supabaseClient');
-const { syncLeavesToNaverWorks, syncDepartmentCalendars } = require('./naverWorks');
+const { syncLeavesToNaverWorks, syncDepartmentCalendars, getAccessToken } = require('./naverWorks');
 const { getAttendanceWindow, saveAttendanceCheckpoint, formatAttendanceMetrics } = require('./attendanceIncremental');
 const { employeeStateFromMysqlRow } = require('./employeeState');
 const {
@@ -17,6 +17,10 @@ const {
   upsertEmployeesWithPositionFallback,
   syncProfilePositions,
 } = require('./employeePosition');
+const {
+  fetchNaverWorksRankLookup,
+  enrichRecordsWithNaverRanks,
+} = require('../src/lib/employeeRankRules.cjs');
 
 loadSyncEnv();
 
@@ -248,8 +252,18 @@ async function syncEmployees(conn) {
     };
   });
 
-  await upsertEmployeesWithPositionFallback(supabase, records);
-  await syncProfilePositions(supabase, records);
+  let finalRecords = records;
+  try {
+    const rankLookup = await fetchNaverWorksRankLookup(getAccessToken);
+    if (rankLookup) {
+      finalRecords = enrichRecordsWithNaverRanks(records, rankLookup).records;
+    }
+  } catch (rankErr) {
+    console.warn('[직원 동기화] 네이버웍스 직급 조회 건너뜀:', rankErr.message || String(rankErr));
+  }
+
+  await upsertEmployeesWithPositionFallback(supabase, finalRecords);
+  await syncProfilePositions(supabase, finalRecords);
   return rows.length;
 }
 

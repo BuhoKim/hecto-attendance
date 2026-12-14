@@ -79,7 +79,7 @@ export async function GET(request) {
         dept: emp.dept ?? '',
         email: emp.email || user?.email || '',
         loginId: emp.login_id || (user?.email ? user.email.split('@')[0] : ''),
-        rank: profile?.rank ?? '',
+        rank: profile?.rank || emp.rank || '',
         position: profile?.position || emp.position || '',
         isAdmin: isAdminRole(profile || {}),
         mustChangePassword: !!profile?.must_change_password,
@@ -168,12 +168,21 @@ export async function PATCH(request) {
       }
     }
 
-    const { error: empPosErr } = await supabase
+    const { error: empAttrErr } = await supabase
       .from('sa_employees')
-      .update({ position: position || null })
+      .update({ position: position || null, rank: rank || null })
       .eq('emp_no', empNo);
-    if (empPosErr && !isMissingPositionColumnError(empPosErr)) {
-      return NextResponse.json({ error: `직원 직책 수정 실패: ${empPosErr.message}` }, { status: 500 });
+    if (empAttrErr) {
+      if (!isMissingPositionColumnError(empAttrErr)) {
+        return NextResponse.json({ error: `직원 직책·직급 수정 실패: ${empAttrErr.message}` }, { status: 500 });
+      }
+      const { error: empPosErr } = await supabase
+        .from('sa_employees')
+        .update({ position: position || null })
+        .eq('emp_no', empNo);
+      if (empPosErr && !isMissingPositionColumnError(empPosErr)) {
+        return NextResponse.json({ error: `직원 직책 수정 실패: ${empPosErr.message}` }, { status: 500 });
+      }
     }
 
     const updateProfilePayload = {

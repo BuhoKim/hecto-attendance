@@ -1018,7 +1018,7 @@ export async function loadFieldAttendancePayload(
       empNo,
       name: emp.name || empNo,
       dept: emp.dept || teamId,
-      rank: profile.rank || '매니저',
+      rank: profile.rank || emp.rank || '매니저',
       position: resolvedPosition,
       empType: customAssigns[0]?.emp_type || (isLead ? (resolvedPosition || '팀장') : isAdmin ? '관리자' : '정규직'),
       role,

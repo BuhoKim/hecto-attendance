@@ -3,10 +3,11 @@ import { publicErrorMessage } from '@/lib/apiError.mjs';
 import mysql from 'mysql2/promise';
 import { verifySession } from '@/lib/auth';
 import { getAdminClient } from '@/lib/supabaseClient';
-import { syncLeavesToNaverWorks } from '@/lib/naverWorks';
+import { syncLeavesToNaverWorks, getAccessToken } from '@/lib/naverWorks';
 import leaveReconciliation from '@/lib/leaveReconciliation.cjs';
 import { employeePositionFromMysqlRow } from '@/lib/employeeOptions';
 import { upsertEmployeesWithPositionFallback, syncProfilePositions } from '@/lib/employeePositionSync';
+import employeeRankRules from '@/lib/employeeRankRules.cjs';
 
 export const dynamic = 'force-dynamic';
 
@@ -146,8 +147,17 @@ export async function GET(request) {
           synced_at:        new Date().toISOString(),
         };
       });
-      await upsertEmployeesWithPositionFallback(supabase, records);
-      await syncProfilePositions(supabase, records);
+      let finalRecords = records;
+      try {
+        const rankLookup = await employeeRankRules.fetchNaverWorksRankLookup(getAccessToken);
+        if (rankLookup) {
+          finalRecords = employeeRankRules.enrichRecordsWithNaverRanks(records, rankLookup).records;
+        }
+      } catch (rankErr) {
+        console.warn('[Sync Trigger] 네이버웍스 직급 조회 건너뜀:', rankErr?.message || String(rankErr));
+      }
+      await upsertEmployeesWithPositionFallback(supabase, finalRecords);
+      await syncProfilePositions(supabase, finalRecords);
     }
 
     // ──────── 출입 로그 동기화 (최근 3개월) ────────

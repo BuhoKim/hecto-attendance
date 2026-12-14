@@ -2,6 +2,7 @@ import nodemailer from 'nodemailer';
 import { getAdminClient } from './supabaseClient.js';
 import { isLeaderPosition } from './roleUtils.js';
 import { normalizeEmpNoKey } from './dashboardUtils.js';
+import { selectEmployeesWithOptionalPosition } from './employeePositionSync.js';
 
 
 function getSmtpConfig() {
@@ -76,11 +77,11 @@ async function resolveTaxiAuditMailTargets(row) {
   let leaderEmail = '';
 
   if (dept) {
-    const { data: deptEmployees, error: deptEmployeesError } = await supabase
-      .from('sa_employees')
-      .select('emp_no, name, dept, email, login_id, is_active')
-      .eq('dept', dept)
-      .eq('is_active', true);
+    const { data: deptEmployees, error: deptEmployeesError } = await selectEmployeesWithOptionalPosition(
+      supabase,
+      'emp_no, name, dept, email, login_id, is_active',
+      (q) => q.eq('dept', dept).eq('is_active', true)
+    );
 
     if (deptEmployeesError) {
       throw new Error(`팀장 대상 조회에 실패했습니다: ${deptEmployeesError.message}`);
@@ -107,7 +108,7 @@ async function resolveTaxiAuditMailTargets(row) {
 
     const leaderEmployee = (deptEmployees || []).find((item) => {
       const profile = profileMap.get(normalizeEmpNoKey(item?.emp_no)) || {};
-      return isLeaderPosition(profile.position || '') || !!profile.is_admin;
+      return isLeaderPosition(profile.position || item?.position || '') || !!profile.is_admin;
     }) || null;
 
     leaderEmail = resolveFallbackEmail(leaderEmployee);
