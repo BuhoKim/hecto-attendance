@@ -517,7 +517,7 @@ export default function FieldAttendanceAdminPage() {
       reason: reason.trim(),
     });
     setModal(null);
-    notify('소명 요청을 Supabase에 제출했어요');
+    notify('소명 요청을 제출했어요');
   };
 
   const handleDecideAppeal = async (appeal, decision) => {
@@ -967,7 +967,7 @@ export default function FieldAttendanceAdminPage() {
   return (
     <EmployeeAdminShell
       title="외부사업 근태·조정"
-      subtitle="실제 Supabase 캡스 출입·그룹웨어 휴가·근무일정·차수 데이터와 연동됩니다."
+      subtitle="캡스 출입·그룹웨어 휴가·근무일정·차수 현황을 조회·관리합니다."
       activeHref="/admin/field-attendance"
     >
       <div
@@ -975,26 +975,26 @@ export default function FieldAttendanceAdminPage() {
         className={`fa-shell ${isMob ? 'is-mobile' : ''} ${mobilePreview && !windowMobile ? 'is-mobile-frame' : ''}`}
       >
         <div className="fa-toolbar">
-          <div className="fa-db-pill">
-            <span className={`fa-status-dot ${db?.missingFieldTables?.length ? 'warn' : ''}`} />
-            <span>
-              {hydratingHistory
-                ? '이전 월 차수 합산 중...'
-                : db?.missingFieldTables?.length
-                  ? '캡스·휴가·차수 DB 연동됨 (확장 테이블 일부 로컬 폴백)'
-                  : 'Supabase 전체 실시간 연동'}
-            </span>
-            {db?.missingFieldTables?.length > 0 && (
-              <button
-                type="button"
-                className="fa-btn sm"
-                style={{ minHeight: 22, padding: '1px 7px', fontSize: 11 }}
-                onClick={() => setModal({ type: 'sql' })}
-              >
-                SQL 안내
-              </button>
-            )}
-          </div>
+          {(hydratingHistory || db?.missingFieldTables?.length > 0) && (
+            <div className="fa-db-pill">
+              <span className={`fa-status-dot ${db?.missingFieldTables?.length ? 'warn' : ''}`} />
+              <span>
+                {hydratingHistory
+                  ? '이전 월 차수 합산 중...'
+                  : '일부 확장 항목 로컬 저장 중'}
+              </span>
+              {db?.missingFieldTables?.length > 0 && (
+                <button
+                  type="button"
+                  className="fa-btn sm"
+                  style={{ minHeight: 22, padding: '1px 7px', fontSize: 11 }}
+                  onClick={() => setModal({ type: 'sql' })}
+                >
+                  SQL 안내
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="fa-toolbar-actions">
             {db && (

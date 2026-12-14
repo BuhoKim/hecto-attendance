@@ -30,6 +30,7 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  margin-left: auto;
 }
 
 .fa-db-pill {
@@ -1133,6 +1134,7 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.5);
 }
 
+.fa-shell.is-mobile .fa-toolbar-actions { margin-left: 0; }
 .fa-shell.is-mobile .fa-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .fa-shell.is-mobile .fa-kpi-card { padding: 12px; border-radius: 14px; gap: 4px; }
 .fa-shell.is-mobile .fa-kpi-value { font-size: 22px; }

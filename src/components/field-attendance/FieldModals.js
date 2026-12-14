@@ -238,7 +238,7 @@ export function DayDetailModal({
         {canEdit && (c.missingOut || c.appeal) && (
           <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed var(--border)' }}>
             <b className="fa-small" style={{ color: 'var(--red)' }}>
-              수동 보정 소명 (Supabase 수동요청 DB 연동)
+              수동 보정 소명 (수동요청 연동)
             </b>
             <div className="fa-field-row">
               <label className="fa-label">
@@ -1342,10 +1342,10 @@ export function TeamDayModal({ db, teamId, initDate, isLead, onClose, onSave }) 
 export function MigrationSqlModal({ missingTables, sqlText, onClose, notify }) {
   return (
     <ModalWrap wide onClose={onClose}>
-      <h3>Supabase 확장 테이블 SQL 안내</h3>
+      <h3>확장 테이블 SQL 안내</h3>
       <p className="fa-small fa-subt">
-        캡스 출입·그룹웨어 휴가·단기 근무시간 예외·소명·현재 차수는 이미 Supabase와 실시간 연동 중입니다. 아래 확장 테이블(
-        {missingTables.join(', ')})을 Supabase SQL Editor에서 한 번 실행하면 공지·팀 일정·조정 사용 신청·메모까지 DB에 영구 저장됩니다.
+        캡스 출입·그룹웨어 휴가·단기 근무시간 예외·소명·현재 차수는 이미 실시간 연동 중입니다. 아래 확장 테이블(
+        {missingTables.join(', ')}) SQL을 DB SQL Editor에서 한 번 실행하면 공지·팀 일정·조정 사용 신청·메모까지 DB에 영구 저장됩니다.
       </p>
       <div className="fa-modal-box">
         <pre
