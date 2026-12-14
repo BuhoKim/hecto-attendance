@@ -404,7 +404,7 @@ export function DayDetailModal({
           </div>
           <div className="fa-step-btns">
             {[0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 8].map((h) => (
-              <button key={h} type="button" className={h === selH ? 'on' : ''} onClick={() => setSelH(h)}>
+              <button key={h} type="button" className={`fa-step-btn ${h === selH ? 'on' : ''}`} onClick={() => setSelH(h)}>
                 {fh(h)}h
               </button>
             ))}

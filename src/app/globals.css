@@ -575,7 +575,7 @@ body {
 
 .login-btn,
 .ui-btn,
-button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.kpi-card):not(.tracker-day-cell__edit):not(.calendar-day):not(.filter-tab-btn) {
+button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.kpi-card):not(.tracker-day-cell__edit):not(.calendar-day):not(.filter-tab-btn):not([class*="fa-"]) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -602,7 +602,7 @@ button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.kpi-card):not(.t
 
 .login-btn:hover,
 .ui-btn:hover,
-button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.kpi-card):not(.tracker-day-cell__edit):not(.calendar-day):not(.filter-tab-btn):hover {
+button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.kpi-card):not(.tracker-day-cell__edit):not(.calendar-day):not(.filter-tab-btn):not([class*="fa-"]):hover {
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.02)),
     var(--bg-card-2);
@@ -613,21 +613,21 @@ button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.kpi-card):not(.t
 
 .login-btn:disabled,
 .ui-btn:disabled,
-button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.kpi-card):not(.tracker-day-cell__edit):not(.calendar-day):not(.filter-tab-btn):disabled {
+button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.kpi-card):not(.tracker-day-cell__edit):not(.calendar-day):not(.filter-tab-btn):not([class*="fa-"]):disabled {
   opacity: 0.55;
   cursor: default;
 }
 
 .login-btn svg,
 .ui-btn svg,
-button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.kpi-card):not(.tracker-day-cell__edit):not(.calendar-day) svg {
+button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.kpi-card):not(.tracker-day-cell__edit):not(.calendar-day):not([class*="fa-"]) svg {
   width: 14px;
   height: 14px;
   flex-shrink: 0;
 }
 
 .button-base,
-button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.tracker-day-cell__edit):not(.calendar-day) {
+button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.tracker-day-cell__edit):not(.calendar-day):not([class*="fa-"]) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -653,7 +653,7 @@ button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.tracker-day-cell
 }
 
 .button-base:hover,
-button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.tracker-day-cell__edit):not(.calendar-day):hover {
+button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.tracker-day-cell__edit):not(.calendar-day):not([class*="fa-"]):hover {
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.02)),
     var(--bg-card-2);
@@ -663,7 +663,7 @@ button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.tracker-day-cell
 }
 
 .button-base:disabled,
-button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.tracker-day-cell__edit):not(.calendar-day):disabled {
+button:not(.icon-btn):not(.tab-btn):not(.sidebar-util-btn):not(.tracker-day-cell__edit):not(.calendar-day):not([class*="fa-"]):disabled {
   opacity: 0.55;
   cursor: default;
 }

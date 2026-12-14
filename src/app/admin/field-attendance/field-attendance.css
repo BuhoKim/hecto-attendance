@@ -558,11 +558,14 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
   padding: 10px 9px 9px;
   border: none;
   border-right: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
   background: transparent;
   color: inherit;
   display: flex;
   flex-direction: column;
   align-items: stretch;
+  justify-content: flex-start;
   gap: 6px;
   text-align: left;
   cursor: pointer;
