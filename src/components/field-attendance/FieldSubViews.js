@@ -373,7 +373,9 @@ export function MyAttendanceView({
 
   const hiHours = db.settings?.hiHours ?? 20;
   const warnDays = db.settings?.warnDays ?? 20;
-  const balAccent = rs.bal < 0 ? 'var(--red)' : rs.bal >= hiHours ? 'var(--amber)' : 'var(--blue)';
+  const balTone = rs.bal < 0 ? 'red' : rs.bal >= hiHours ? 'amber' : 'blue';
+  const balAccent = `var(--${balTone})`;
+  const roundBadgeTone = rStatus === 'ended' ? 'gray' : rStatus === 'reserved' ? 'purple' : balTone;
 
   return (
     <>
@@ -464,18 +466,18 @@ export function MyAttendanceView({
             <div className="fa-kpi-title">
               <span className="fa-kpi-label">조정 가능 잔여</span>
               {r ? (
-                <span
-                  className={`fa-badge ${
-                    rStatus === 'ended' ? 'gray' : rStatus === 'reserved' ? 'purple' : left <= warnDays ? 'amber' : 'blue'
-                  } fa-kpi-round-badge`}
-                >
-                  {rStatus === 'ended' ? `${r.no}차 종료` : rStatus === 'reserved' ? `${r.no}차 예정` : `현재 ${r.no}차`}
+                <span className={`fa-badge ${roundBadgeTone} fa-kpi-round-badge`}>
+                  {rStatus === 'ended'
+                    ? `${r.no}차 종료`
+                    : rStatus === 'reserved'
+                      ? `${r.no}차 예정 · ${roundMonthsLabel(r)}`
+                      : `현재 ${r.no}차 · ${roundMonthsLabel(r)}`}
                 </span>
               ) : (
                 <span className="fa-badge gray fa-kpi-round-badge">차수 없음</span>
               )}
             </div>
-            <div className={`fa-kpi-icon ${rs.bal < 0 ? 'red' : rs.bal >= hiHours ? 'amber' : 'blue'}`}>
+            <div className={`fa-kpi-icon ${balTone}`}>
               <Clock size={16} />
             </div>
           </div>
@@ -485,29 +487,20 @@ export function MyAttendanceView({
           </div>
           {r ? (
             <>
-              <div className={`fa-kpi-round-box ${rStatus === 'active' && left <= warnDays ? 'warn' : ''}`}>
-                <div className="fa-kpi-round-top">
-                  <span className="fa-kpi-round-name">
-                    <b>{r.no}차</b> 기간 <small>({roundMonthsLabel(r)})</small>
-                  </span>
-                  <span
-                    className={`fa-badge ${
-                      rStatus === 'ended' ? 'gray' : rStatus === 'reserved' ? 'purple' : left <= warnDays ? 'amber' : 'blue'
-                    }`}
-                  >
-                    {rStatus === 'ended'
-                      ? '종료'
-                      : rStatus === 'reserved'
-                        ? `시작 D-${Math.max(0, diffDays(today, r.start))}`
-                        : `D-${left}`}
-                  </span>
-                </div>
-                <div className="fa-kpi-round-dates">
+              <div className="fa-kpi-round-line">
+                <span className="fa-kpi-round-dates">
                   {r.start} ~ {r.end}
-                </div>
-                <div className="fa-progress-track">
-                  <div className="fa-progress-fill" style={{ width: `${pct}%` }} />
-                </div>
+                </span>
+                <span className="fa-kpi-round-dday">
+                  {rStatus === 'ended'
+                    ? '종료'
+                    : rStatus === 'reserved'
+                      ? `시작 D-${Math.max(0, diffDays(today, r.start))}`
+                      : `D-${left}`}
+                </span>
+              </div>
+              <div className="fa-progress-track">
+                <div className="fa-progress-fill" style={{ width: `${pct}%` }} />
               </div>
               <div className="fa-kpi-sub">
                 발생 +{fh(rs.ot)}h · 사용 -{fh(rs.used)}h{rs.pending ? ` · 대기 -${fh(rs.pending)}h` : ''}
