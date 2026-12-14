@@ -713,10 +713,19 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
   vertical-align: middle;
 }
 
-.fa-team-grid thead th {
+/* Keep dates and the schedule lane together, even when their heights change. */
+.fa-team-grid thead {
   position: sticky;
   top: 0;
-  z-index: 3;
+  z-index: 5;
+  background: var(--bg-card-2);
+}
+
+.fa-team-grid thead tr {
+  position: static;
+}
+
+.fa-team-grid thead th {
   background: var(--bg-card-2);
   height: 42px;
   color: var(--text-2);
@@ -816,9 +825,6 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
 /* Team Lane */
 .fa-team-grid thead tr.lane th,
 .fa-team-grid thead tr.lane td {
-  position: sticky;
-  top: 42px;
-  z-index: 3;
   background: var(--bg-card);
   height: 40px;
   padding: 0;
