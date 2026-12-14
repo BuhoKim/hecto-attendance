@@ -438,7 +438,14 @@
 .fa-kpi-icon.purple { background: rgba(157, 123, 216, 0.14); color: var(--purple); }
 .fa-kpi-icon.red { background: rgba(208, 107, 107, 0.14); color: var(--red); }
 
+.fa-kpi-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .fa-kpi-label { font-size: 11.5px; font-weight: 700; color: var(--text-3); }
+.fa-kpi-round-badge { font-size: 11px; padding: 2px 8px; font-weight: 800; }
 .fa-kpi-value {
   font-size: 30px;
   font-weight: 800;
@@ -448,8 +455,54 @@
   margin-top: 4px;
 }
 .fa-kpi-value small { font-size: 13px; font-weight: 700; color: var(--text-3); margin-left: 3px; }
+.fa-kpi-round-box {
+  background: rgba(91, 136, 214, 0.09);
+  border: 1px solid rgba(91, 136, 214, 0.24);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+.fa-kpi-round-box.warn {
+  background: rgba(201, 150, 75, 0.11);
+  border-color: rgba(201, 150, 75, 0.34);
+}
+[data-theme="light"] .fa-kpi-round-box {
+  background: rgba(91, 136, 214, 0.06);
+  border-color: rgba(91, 136, 214, 0.22);
+}
+[data-theme="light"] .fa-kpi-round-box.warn {
+  background: rgba(201, 150, 75, 0.08);
+  border-color: rgba(201, 150, 75, 0.30);
+}
+.fa-kpi-round-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.fa-kpi-round-name {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+.fa-kpi-round-name small {
+  font-weight: 600;
+  color: var(--text-3);
+}
+.fa-kpi-round-dates {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
 .fa-kpi-sub { font-size: 11.5px; color: var(--text-2); margin-top: auto; }
-.fa-progress-track { height: 5px; background: var(--bg-overlay-md); border-radius: 99px; overflow: hidden; margin: 4px 0 2px; }
+.fa-kpi-sub + .fa-kpi-sub { margin-top: 0; }
+.fa-progress-track { height: 5px; background: var(--bg-overlay-md); border-radius: 99px; overflow: hidden; margin: 2px 0 0; }
 .fa-progress-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--blue), var(--purple)); }
 
 /* Card & Table */
@@ -1142,6 +1195,10 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
 .fa-shell.is-mobile .fa-kpi-card { padding: 12px; border-radius: 14px; gap: 4px; }
 .fa-shell.is-mobile .fa-kpi-value { font-size: 22px; }
 .fa-shell.is-mobile .fa-kpi-value small { font-size: 11px; }
+.fa-shell.is-mobile .fa-kpi-round-badge { font-size: 10px; padding: 1px 6px; }
+.fa-shell.is-mobile .fa-kpi-round-box { padding: 7px 8px; gap: 3px; }
+.fa-shell.is-mobile .fa-kpi-round-name { font-size: 10.5px; }
+.fa-shell.is-mobile .fa-kpi-round-dates { font-size: 10.8px; letter-spacing: -0.03em; }
 .fa-shell.is-mobile .fa-card { padding: 12px 10px; border-radius: 16px; gap: 10px; }
 .fa-shell.is-mobile .fa-two-col { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .fa-shell.is-mobile .fa-subnav-row .fa-filter-tabs.fa-top-tabs { display: none; }

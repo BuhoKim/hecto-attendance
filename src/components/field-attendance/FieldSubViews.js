@@ -304,9 +304,14 @@ export function MyAttendanceView({
   const myTeamId = segAt(actor, today)?.teamId || activeTeamId;
   const r = curRound(db.rounds, actor.id, today);
   const nxt = nextRound(db.rounds, actor.id, today);
+  const rStatus = r ? roundStatus(r, today) : 'ended';
   const rs = r ? roundStatsForMember(db, actor, r, today) : { ot: 0, used: 0, pending: 0, bal: 0, missing: 0 };
   const left = r ? Math.max(0, diffDays(today, r.end)) : 0;
-  const pct = r ? Math.min(100, Math.max(0, Math.round(100 * (1 - left / Math.max(1, diffDays(r.start, r.end)))))) : 0;
+  const pct = r
+    ? rStatus === 'reserved'
+      ? 0
+      : Math.min(100, Math.max(0, Math.round(100 * (1 - left / Math.max(1, diffDays(r.start, r.end))))))
+    : 0;
   const isLead = actor.role === 'lead' || actor.role === 'admin';
   const leadExp = isLead ? expiringForLead(db, actor, today) : [];
 
@@ -456,7 +461,20 @@ export function MyAttendanceView({
       <section className="fa-kpi-grid">
         <div className={`fa-kpi-card ${rs.bal >= hiHours ? 'warn-hi' : ''}`} style={{ '--kpi-accent': balAccent }}>
           <div className="fa-kpi-head">
-            <span className="fa-kpi-label">조정 가능 잔여 ({r ? `${r.no}차` : '-'})</span>
+            <div className="fa-kpi-title">
+              <span className="fa-kpi-label">조정 가능 잔여</span>
+              {r ? (
+                <span
+                  className={`fa-badge ${
+                    rStatus === 'ended' ? 'gray' : rStatus === 'reserved' ? 'purple' : left <= warnDays ? 'amber' : 'blue'
+                  } fa-kpi-round-badge`}
+                >
+                  {rStatus === 'ended' ? `${r.no}차 종료` : rStatus === 'reserved' ? `${r.no}차 예정` : `현재 ${r.no}차`}
+                </span>
+              ) : (
+                <span className="fa-badge gray fa-kpi-round-badge">차수 없음</span>
+              )}
+            </div>
             <div className={`fa-kpi-icon ${rs.bal < 0 ? 'red' : rs.bal >= hiHours ? 'amber' : 'blue'}`}>
               <Clock size={16} />
             </div>
@@ -465,13 +483,34 @@ export function MyAttendanceView({
             {fh(rs.bal)}
             <small>시간</small>
           </div>
-          {r && (
+          {r ? (
             <>
-              <div className="fa-progress-track">
-                <div className="fa-progress-fill" style={{ width: `${pct}%` }} />
+              <div className={`fa-kpi-round-box ${rStatus === 'active' && left <= warnDays ? 'warn' : ''}`}>
+                <div className="fa-kpi-round-top">
+                  <span className="fa-kpi-round-name">
+                    <b>{r.no}차</b> 기간 <small>({roundMonthsLabel(r)})</small>
+                  </span>
+                  <span
+                    className={`fa-badge ${
+                      rStatus === 'ended' ? 'gray' : rStatus === 'reserved' ? 'purple' : left <= warnDays ? 'amber' : 'blue'
+                    }`}
+                  >
+                    {rStatus === 'ended'
+                      ? '종료'
+                      : rStatus === 'reserved'
+                        ? `시작 D-${Math.max(0, diffDays(today, r.start))}`
+                        : `D-${left}`}
+                  </span>
+                </div>
+                <div className="fa-kpi-round-dates">
+                  {r.start} ~ {r.end}
+                </div>
+                <div className="fa-progress-track">
+                  <div className="fa-progress-fill" style={{ width: `${pct}%` }} />
+                </div>
               </div>
               <div className="fa-kpi-sub">
-                발생 +{fh(rs.ot)}h · 사용 -{fh(rs.used)}h{rs.pending ? ` · 대기 -${fh(rs.pending)}h` : ''} · <b>D-{left}</b>
+                발생 +{fh(rs.ot)}h · 사용 -{fh(rs.used)}h{rs.pending ? ` · 대기 -${fh(rs.pending)}h` : ''}
               </div>
               <div className="fa-kpi-sub">
                 {nxt ? (
@@ -486,6 +525,10 @@ export function MyAttendanceView({
                 )}
               </div>
             </>
+          ) : (
+            <div className="fa-kpi-sub">
+              <span className="fa-mute">등록된 정산 차수가 없습니다</span>
+            </div>
           )}
         </div>
 
