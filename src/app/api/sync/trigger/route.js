@@ -5,6 +5,8 @@ import { verifySession } from '@/lib/auth';
 import { getAdminClient } from '@/lib/supabaseClient';
 import { syncLeavesToNaverWorks } from '@/lib/naverWorks';
 import leaveReconciliation from '@/lib/leaveReconciliation.cjs';
+import { employeePositionFromMysqlRow } from '@/lib/employeeOptions';
+import { upsertEmployeesWithPositionFallback, syncProfilePositions } from '@/lib/employeePositionSync';
 
 export const dynamic = 'force-dynamic';
 
@@ -129,19 +131,23 @@ export async function GET(request) {
 
       const records = empRows.map(r => {
         const existing = existingMap.get(r.emp_no);
+        const { positionCode, position } = employeePositionFromMysqlRow(r);
         return {
-          emp_no:       r.emp_no,
-          name:         r.name,
-          dept:         r.dept,
-          email:        extractEmployeeEmail(r) || null,
-          login_id:     extractEmployeeLoginId(r) || null,
-          company_code: MY_COMPANY_CODE,
-          is_active:    existing ? existing.is_active : true,
-          status:       existing ? (existing.status || 'active') : 'active',
-          synced_at:    new Date().toISOString(),
+          emp_no:           r.emp_no,
+          name:             r.name,
+          dept:             r.dept,
+          email:            extractEmployeeEmail(r) || null,
+          login_id:         extractEmployeeLoginId(r) || null,
+          company_code:     MY_COMPANY_CODE,
+          hr_position_code: positionCode,
+          position:         position || null,
+          is_active:        existing ? existing.is_active : true,
+          status:           existing ? (existing.status || 'active') : 'active',
+          synced_at:        new Date().toISOString(),
         };
       });
-      await supabase.from('sa_employees').upsert(records, { onConflict: 'emp_no' });
+      await upsertEmployeesWithPositionFallback(supabase, records);
+      await syncProfilePositions(supabase, records);
     }
 
     // ──────── 출입 로그 동기화 (최근 3개월) ────────

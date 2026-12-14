@@ -33,3 +33,6 @@ export const isAdminRole = ({ isAdmin = false, is_admin = false } = {}) =>
 export const isLeaderPosition = (position = '') => includesAny(position, LEADER_KEYWORDS);
 
 export const isExecutivePosition = (position = '') => includesAny(position, EXECUTIVE_KEYWORDS);
+
+export const isLeaderOrExecutivePosition = (position = '') =>
+  isLeaderPosition(position) || isExecutivePosition(position);

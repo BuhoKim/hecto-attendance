@@ -10,6 +10,11 @@ loadSyncEnv();
 const mysql = require('mysql2/promise');
 const { createSyncSupabaseClient } = require('./supabaseClient');
 const { employeeStateFromMysqlRow } = require('./employeeState');
+const {
+  employeePositionFromMysqlRow,
+  upsertEmployeesWithPositionFallback,
+  syncProfilePositions,
+} = require('./employeePosition');
 
 const MY_COMPANY_CODE = process.env.MY_COMPANY_CODE || '1600';
 
@@ -92,33 +97,31 @@ async function runSync() {
     const records = rows.map(r => {
       const existing = existingMap.get(r.emp_no);
       const { stateCode, stateDate, status: stateStatus } = employeeStateFromMysqlRow(r);
+      const { positionCode, position } = employeePositionFromMysqlRow(r);
       const isResigned = stateCode === '999';
       return {
-        emp_no:         r.emp_no,
-        name:           r.name,
-        dept:           r.dept,
-        email:          extractEmployeeEmail(r) || null,
-        login_id:       extractEmployeeLoginId(r) || null,
-        company_code:   MY_COMPANY_CODE,
-        hr_state_code:  stateCode,
-        hr_state_date:  stateDate,
-        is_active:      stateCode === '001' ? true
-                      : isResigned ? false
-                      : (existing ? existing.is_active : true),
-        status:         stateStatus || (isResigned ? 'resigned' : (existing ? (existing.status || 'active') : 'active')),
-        synced_at:      new Date().toISOString(),
+        emp_no:           r.emp_no,
+        name:             r.name,
+        dept:             r.dept,
+        email:            extractEmployeeEmail(r) || null,
+        login_id:         extractEmployeeLoginId(r) || null,
+        company_code:     MY_COMPANY_CODE,
+        hr_state_code:    stateCode,
+        hr_state_date:    stateDate,
+        hr_position_code: positionCode,
+        position:         position || null,
+        is_active:        stateCode === '001' ? true
+                        : isResigned ? false
+                        : (existing ? existing.is_active : true),
+        status:           stateStatus || (isResigned ? 'resigned' : (existing ? (existing.status || 'active') : 'active')),
+        synced_at:        new Date().toISOString(),
       };
     });
 
-    const { error } = await supabase
-      .from('sa_employees')
-      .upsert(records, { onConflict: 'emp_no' });
+    await upsertEmployeesWithPositionFallback(supabase, records);
+    const updatedPositions = await syncProfilePositions(supabase, records);
 
-    if (error) {
-      throw new Error(`직원 upsert 실패: ${error.message}`);
-    }
-
-    log('INFO', `임직원 동기화 완료 (${((Date.now() - start) / 1000).toFixed(1)}s)`, `직원 ${records.length}명 완료`);
+    log('INFO', `임직원 동기화 완료 (${((Date.now() - start) / 1000).toFixed(1)}s)`, `직원 ${records.length}명, 프로필 직책 ${updatedPositions}명 반영`);
 
   } catch (err) {
     log('ERROR', '동기화 실패', err.message || String(err));

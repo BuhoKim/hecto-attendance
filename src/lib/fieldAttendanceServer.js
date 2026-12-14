@@ -17,6 +17,7 @@ import { getKstDateKey, getKstDateTimeKey, getKstMonthKey, shiftKstDateKey } fro
 import { isExternalBusinessDept, normalizeEmpNoKey } from './dashboardUtils';
 import { buildFallbackHolidayMap } from './holidayFallback.mjs';
 import { isLeaderPosition, isExecutivePosition, isAdminRole } from './roleUtils';
+import { selectEmployeesWithOptionalPosition } from './employeePositionSync';
 import { getLeaveMeta, getLeaveDisplayLabel } from './leaveRules';
 import {
   TWO_HOUR_LEAVE_CODES,
@@ -855,11 +856,11 @@ export async function loadFieldAttendancePayload(
     fieldSettingsRows,
     fieldLogs,
   ] = await Promise.all([
-    supabase
-      .from('sa_employees')
-      .select('emp_no, name, dept, status, is_active, hr_state_date')
-      .order('dept', { ascending: true })
-      .order('name', { ascending: true }),
+    selectEmployeesWithOptionalPosition(
+      supabase,
+      'emp_no, name, dept, status, is_active, hr_state_date',
+      (q) => q.order('dept', { ascending: true }).order('name', { ascending: true })
+    ),
     supabase
       .from('sa_profiles')
       .select('id, emp_no, rank, position, is_admin'),
@@ -982,8 +983,9 @@ export async function loadFieldAttendancePayload(
     const empKey = normalizeEmpNoKey(empNo);
     const profile = profileByEmpNo.get(empKey) || {};
     const teamId = normalizeTeamKey(emp.dept || '사업관리 1팀');
+    const resolvedPosition = profile.position || emp.position || '';
     const isAdmin = isAdminRole(profile);
-    const isLead = isLeaderPosition(profile.position) || isExecutivePosition(profile.position);
+    const isLead = isLeaderPosition(resolvedPosition) || isExecutivePosition(resolvedPosition);
     const role = isAdmin ? 'admin' : isLead ? 'lead' : 'member';
     const baseSch = employeeScheduleMap.get(empKey) || {};
     const customAssigns = assignByEmp.get(empKey) || [];
@@ -1017,8 +1019,8 @@ export async function loadFieldAttendancePayload(
       name: emp.name || empNo,
       dept: emp.dept || teamId,
       rank: profile.rank || '매니저',
-      position: profile.position || '',
-      empType: customAssigns[0]?.emp_type || (isLead ? '팀장' : isAdmin ? '관리자' : '정규직'),
+      position: resolvedPosition,
+      empType: customAssigns[0]?.emp_type || (isLead ? (resolvedPosition || '팀장') : isAdmin ? '관리자' : '정규직'),
       role,
       joinDate,
       leaveDate,

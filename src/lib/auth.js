@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import { getAdminClient } from './supabaseClient';
-import { isAdminRole } from './roleUtils';
+import { isAdminRole, isLeaderOrExecutivePosition } from './roleUtils';
+import { selectEmployeesWithOptionalPosition } from './employeePositionSync';
 import { AUTH_MODE_COOKIE, MASTER_LOGIN_EMAIL, verifyAuthModeCookie } from './authMode';
 
 const refreshes = new Map();
@@ -110,15 +111,16 @@ export async function verifySession(request) {
     .maybeSingle();
   if (profileError || !profile) return null;
 
-  const { data: employee, error: employeeError } = await supabase
-    .from('sa_employees')
-    .select('dept,name,email,login_id,company_code,is_active')
-    .eq('emp_no', profile.emp_no)
-    .maybeSingle();
+  const { data: employee, error: employeeError } = await selectEmployeesWithOptionalPosition(
+    supabase,
+    'dept,name,email,login_id,company_code,is_active',
+    (q) => q.eq('emp_no', profile.emp_no).maybeSingle()
+  );
 
   const isMaster = isMasterAccount && authMode === 'master';
   if (employeeError || (!isMaster && employee?.is_active !== true)) return null;
   const isAdmin = isMaster || isAdminRole(profile);
+  const resolvedPosition = isMaster ? '시스템 관리자' : (profile.position || employee?.position || '');
   await persistRefreshedSession(refreshedSession);
   return {
     userId: authUser.id,
@@ -132,8 +134,8 @@ export async function verifySession(request) {
     email: authUser.email || employee?.email || '',
     isAdmin,
     isGlobalAdmin: isMaster,
-    isLeader: isAdmin || profile.position === '팀장' || profile.position === '실장' || profile.position === '대표이사',
-    position: isMaster ? '시스템 관리자' : (profile.position || ''),
+    isLeader: isAdmin || isLeaderOrExecutivePosition(resolvedPosition),
+    position: resolvedPosition,
     team: employee?.dept || (isMaster ? '시스템 관리' : ''),
     dept: employee?.dept || (isMaster ? '시스템 관리' : ''),
     rank: profile.rank || '',

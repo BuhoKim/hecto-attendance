@@ -16,9 +16,11 @@ CREATE TABLE IF NOT EXISTS SA_employees (
   login_id      TEXT,
   company_code  VARCHAR(10) DEFAULT '1600',
   is_active     BOOLEAN DEFAULT TRUE,
-  hr_state_code VARCHAR(10),
-  hr_state_date DATE,
-  synced_at     TIMESTAMPTZ DEFAULT NOW()
+  hr_state_code    VARCHAR(10),
+  hr_state_date    DATE,
+  hr_position_code VARCHAR(10),
+  position         VARCHAR(50),
+  synced_at        TIMESTAMPTZ DEFAULT NOW()
 );
 
 -- SA_attendance: t_secom_alarm 복사본
@@ -250,7 +252,7 @@ $$ LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp;
 CREATE OR REPLACE FUNCTION SA_is_leader()
 RETURNS BOOLEAN AS $$
   SELECT COALESCE(
-    (SELECT position = '팀장' FROM SA_profiles WHERE id = auth.uid()),
+    (SELECT position IN ('팀장', '팀장대행', '실장', '대표이사') FROM SA_profiles WHERE id = auth.uid()),
     FALSE
   );
 $$ LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp;

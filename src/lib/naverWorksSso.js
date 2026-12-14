@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { getAdminClient } from './supabaseClient';
 import { isAdminRole } from './roleUtils';
+import { selectEmployeesWithOptionalPosition } from './employeePositionSync';
 import { AUTH_MODE_COOKIE, createAuthModeCookie } from './authMode';
 
 export const SSO_STATE_COOKIE = 'nw-sso-state';
@@ -54,11 +55,11 @@ export async function fetchNaverWorksUser(code, origin) {
 // Supabase session for that employee's existing auth user.
 export async function createEmployeeSession(email) {
   const supabase = getAdminClient();
-  const { data: employee, error: employeeError } = await supabase
-    .from('sa_employees')
-    .select('emp_no,name,dept,login_id,is_active')
-    .ilike('email', email)
-    .maybeSingle();
+  const { data: employee, error: employeeError } = await selectEmployeesWithOptionalPosition(
+    supabase,
+    'emp_no,name,dept,login_id,is_active',
+    (q) => q.ilike('email', email).maybeSingle()
+  );
   if (employeeError) throw employeeError;
   if (!employee || employee.is_active !== true) return { error: 'not_employee' };
 
@@ -98,7 +99,7 @@ export function setSessionCookies(response, { session, employee, profile }) {
     path: '/',
   };
   const isAdmin = isAdminRole(profile);
-  const position = profile.position || '';
+  const position = profile.position || employee.position || '';
   const publicOpts = { ...cookieOpts, httpOnly: false };
 
   response.cookies.set('sb-access-token', session.access_token, cookieOpts);

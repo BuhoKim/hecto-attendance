@@ -2,9 +2,7 @@
 
 import React, { memo, useState, useEffect } from 'react';
 import { Search, RefreshCw } from 'lucide-react';
-
-const rankOptions = ['선임', '책임', '수석', '상무보', '상무', '전무', '대표이사'];
-const positionOptions = ['팀원', '팀장', '실장', '대표이사'];
+import { rankOptions, positionOptions } from '../../lib/employeeOptions';
 
 function EmployeeAdminTab({
   isAdmin,

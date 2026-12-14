@@ -7,6 +7,7 @@ import { formatClockTime } from '../../../lib/clock';
 import { usePersistentTheme } from '../../../lib/usePersistentTheme';
 import AppSidebar from '../../../components/AppSidebar';
 import { getMainSidebarItems, sidebarActionIcons } from '../../../lib/sidebarConfig';
+import { isLeaderOrExecutivePosition } from '../../../lib/roleUtils';
 
 export default function EmployeeAdminShell({ title, subtitle, children, activeHref, activeTab }) {
   const currentActiveHref = activeHref || activeTab || '/admin/employees';
@@ -34,7 +35,7 @@ export default function EmployeeAdminShell({ title, subtitle, children, activeHr
     if (typeof window !== 'undefined') {
       setIsAdmin(localStorage.getItem('user-is-admin') === 'true');
       const pos = localStorage.getItem('user-position') || '';
-      setIsLeader(pos === '팀장' || pos === '실장' || pos === '대표이사');
+      setIsLeader(isLeaderOrExecutivePosition(pos));
     }
     const tick = () => {
       setTime(formatClockTime(new Date()));

@@ -5,9 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, KeyRound, Save } from 'lucide-react';
 import EmployeeAdminShell from '../EmployeeAdminShell';
-
-const rankOptions = ['선임', '책임', '수석', '상무보', '상무', '전무', '대표이사'];
-const positionOptions = ['팀원', '팀장', '실장', '대표이사'];
+import { rankOptions, positionOptions } from '@/lib/employeeOptions';
 
 export default function EmployeeDetailPage() {
   const router = useRouter();

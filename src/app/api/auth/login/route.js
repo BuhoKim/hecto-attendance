@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getAdminClient } from '@/lib/supabaseClient';
-import { isAdminRole } from '@/lib/roleUtils';
+import { isAdminRole, isLeaderOrExecutivePosition } from '@/lib/roleUtils';
 import { AUTH_MODE_COOKIE, MASTER_LOGIN_EMAIL, createAuthModeCookie } from '@/lib/authMode';
 import { checkRateLimit, clearRateLimit, getRequestIp } from '@/lib/rateLimit';
 
@@ -137,9 +137,9 @@ export async function POST(request) {
     const resolvedIsAdmin = isMasterAccount
       ? masterRequested
       : isAdminRole(profile || {});
-    const position = employeeMode ? '' : (profile?.position || '');
+    const position = employeeMode ? '' : (profile?.position || matchedEmp?.position || '');
     const rank = employeeMode ? '' : (profile?.rank || '');
-    const isLeader = Boolean(position === '팀장' || position === '실장' || resolvedIsAdmin);
+    const isLeader = Boolean(resolvedIsAdmin || isLeaderOrExecutivePosition(position));
 
     // 부트스트랩 프로필 생성
     if (!profile && userId && realEmpNo) {

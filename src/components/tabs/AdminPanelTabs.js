@@ -3,9 +3,7 @@
 import React, { memo, useMemo, useState } from 'react';
 import { CheckCircle, Plus, Upload } from 'lucide-react';
 import { getKstDateKey, shiftKstDateKey } from '../../lib/kstDate';
-
-const rankOptions = ['선임', '책임', '수석', '상무보', '상무', '전무', '대표이사'];
-const positionOptions = ['팀원', '팀장', '실장', '대표이사'];
+import { rankOptions, positionOptions } from '../../lib/employeeOptions';
 
 const formatKstTimePart = (value) => {
   const raw = String(value || '').trim();

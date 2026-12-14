@@ -4,6 +4,7 @@ import { verifySession } from '@/lib/auth';
 import { getAdminClient } from '@/lib/supabaseClient';
 import { isAdminRole } from '@/lib/roleUtils';
 import { pickLatestProfile } from '@/lib/adminEmployeeProfile';
+import { selectEmployeesWithOptionalPosition, isMissingPositionColumnError } from '@/lib/employeePositionSync';
 
 const normalizeEmpNo = (value) => String(value ?? '').trim();
 
@@ -36,7 +37,11 @@ export async function GET(request) {
 
     const supabase = getAdminClient();
     const [empRes, profileRes] = await Promise.all([
-      supabase.from('sa_employees').select('emp_no, name, dept, email, login_id, status, is_active').order('name', { ascending: true }),
+      selectEmployeesWithOptionalPosition(
+        supabase,
+        'emp_no, name, dept, email, login_id, status, is_active',
+        (q) => q.order('name', { ascending: true })
+      ),
       supabase.from('sa_profiles').select('id, emp_no, rank, position, is_admin, must_change_password'),
     ]);
 
@@ -75,7 +80,7 @@ export async function GET(request) {
         email: emp.email || user?.email || '',
         loginId: emp.login_id || (user?.email ? user.email.split('@')[0] : ''),
         rank: profile?.rank ?? '',
-        position: profile?.position ?? '',
+        position: profile?.position || emp.position || '',
         isAdmin: isAdminRole(profile || {}),
         mustChangePassword: !!profile?.must_change_password,
         hasAccount: !!profile,
@@ -161,6 +166,14 @@ export async function PATCH(request) {
       if (empErr) {
         return NextResponse.json({ error: `직원 정보 수정 실패: ${empErr.message}` }, { status: 500 });
       }
+    }
+
+    const { error: empPosErr } = await supabase
+      .from('sa_employees')
+      .update({ position: position || null })
+      .eq('emp_no', empNo);
+    if (empPosErr && !isMissingPositionColumnError(empPosErr)) {
+      return NextResponse.json({ error: `직원 직책 수정 실패: ${empPosErr.message}` }, { status: 500 });
     }
 
     const updateProfilePayload = {

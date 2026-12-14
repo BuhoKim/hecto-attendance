@@ -26,7 +26,7 @@ import {
 
 /** Render a compact role/type badge when the member has a non-regular label (e.g. 팀장, 프리랜서). */
 function renderEmpTypeBadge(empType) {
-  if (!empType || empType === '정규직') return null;
+  if (!empType || empType === '정규직' || empType === '팀원') return null;
   return (
     <span className={`fa-badge ${empType === '프리랜서' ? 'purple' : 'gray'}`} style={{ fontSize: 10, padding: '1px 5px' }}>
       {empType}
