@@ -544,12 +544,22 @@ export function MyAttendanceView({
               <Calendar size={16} />
             </div>
           </div>
-          <div className="fa-kpi-value" style={{ color: 'var(--green)' }}>
-            -{fh(mUsed)}
-            <small>h</small>{' '}
-            <span style={{ fontSize: 16, color: 'var(--cyan)', fontWeight: 700 }}>
-              / {(mLeave / 8).toFixed(2).replace(/\.?0+$/, '')}일
-            </span>
+          <div className="fa-kpi-split">
+            <div className="fa-kpi-split-item">
+              <span className="fa-kpi-split-label">조정 사용</span>
+              <div className="fa-kpi-value" style={{ color: 'var(--green)' }}>
+                {fh(mUsed)}
+                <small>h</small>
+              </div>
+            </div>
+            <div className="fa-kpi-split-divider" />
+            <div className="fa-kpi-split-item">
+              <span className="fa-kpi-split-label">휴가 사용</span>
+              <div className="fa-kpi-value" style={{ color: 'var(--cyan)' }}>
+                {(mLeave / 8).toFixed(2).replace(/\.?0+$/, '')}
+                <small>일</small>
+              </div>
+            </div>
           </div>
           <div className="fa-kpi-sub">조정 수기신청 · 휴가는 그룹웨어 자동 연동</div>
         </div>

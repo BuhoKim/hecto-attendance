@@ -455,6 +455,33 @@
   margin-top: 4px;
 }
 .fa-kpi-value small { font-size: 13px; font-weight: 700; color: var(--text-3); margin-left: 3px; }
+.fa-kpi-split {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  margin-top: 4px;
+}
+.fa-kpi-split-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.fa-kpi-split-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-3);
+}
+.fa-kpi-split .fa-kpi-value {
+  font-size: 24px;
+  margin-top: 0;
+}
+.fa-kpi-split-divider {
+  width: 1px;
+  background: var(--border);
+  margin: 2px 0;
+  flex-shrink: 0;
+}
 .fa-kpi-round-line {
   display: flex;
   align-items: baseline;
@@ -1171,6 +1198,9 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
 .fa-shell.is-mobile .fa-kpi-card { padding: 12px; border-radius: 14px; gap: 4px; }
 .fa-shell.is-mobile .fa-kpi-value { font-size: 22px; }
 .fa-shell.is-mobile .fa-kpi-value small { font-size: 11px; }
+.fa-shell.is-mobile .fa-kpi-split { gap: 8px; }
+.fa-shell.is-mobile .fa-kpi-split-label { font-size: 10px; }
+.fa-shell.is-mobile .fa-kpi-split .fa-kpi-value { font-size: 18px; }
 .fa-shell.is-mobile .fa-kpi-round-badge { font-size: 10px; padding: 1px 6px; }
 .fa-shell.is-mobile .fa-kpi-round-dates { font-size: 11px; letter-spacing: -0.025em; }
 .fa-shell.is-mobile .fa-kpi-round-dday { font-size: 11px; }
