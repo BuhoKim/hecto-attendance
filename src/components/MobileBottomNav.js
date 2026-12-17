@@ -34,6 +34,7 @@ const MOBILE_MORE_ITEMS = [
   { key: 'ATTENDANCE_EXPORT', label: '근태기록 저장', icon: Download, href: '/?tab=ATTENDANCE_EXPORT', category: '관리자', adminOnly: true },
   { key: 'TAXI_AUDIT', label: '택시 소명관리', icon: CarTaxiFront, href: '/admin/taxi-audit', category: '관리자', adminOnly: true },
   { key: 'EMPLOYEE_ADMIN', label: '직원 관리', icon: Users, href: '/admin/employees', category: '관리자', adminOnly: true },
+  { key: 'FIELD_ATTENDANCE', label: '외부사업 근태·조정', icon: Clock, href: '/admin/field-attendance', category: '관리자', adminOnly: true },
   { key: 'TERMINAL_ATTENDANCE', label: '석식 출입 조회', icon: Clock, href: '/admin/terminal-attendance', category: '관리자', adminOnly: true },
 ];
 
