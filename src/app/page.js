@@ -13,7 +13,6 @@ import { useDashboardAuth } from '../hooks/useDashboardAuth';
 import { useDashboardData } from '../hooks/useDashboardData';
 import { useDashboardViewModel } from '../hooks/useDashboardViewModel';
 import DashboardShell from '../components/dashboard/DashboardShell';
-import PushManager from '../components/PushManager';
 
 
 function DashboardTabSync({ setActiveTab }) {
@@ -153,9 +152,7 @@ export default function Dashboard() {
       calendarEmployeeNameLookup={calendarEmployeeNameLookup}
       refreshAllData={refreshAllData}
       refreshEmployeeData={refreshEmployeeData}
-    >
-      {myEmpNo && <PushManager empNo={myEmpNo} />}
-    </DashboardShell>
+    />
   );
 }
 

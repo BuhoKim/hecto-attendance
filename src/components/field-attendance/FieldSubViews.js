@@ -56,16 +56,15 @@ export function LeadExpiryBanner({
   expList,
   mode = 'ot',
   isMob,
-  mobAlertsOpen,
-  onToggleMobAlerts,
   onOpenRoundModal,
   onOpenBulkRound,
   onSwitchTab,
 }) {
+  const [mobOpen, setMobOpen] = useState(false);
   if (!expList.length) return null;
   const unres = expList.filter((x) => !x.nxt);
 
-  if (isMob && !mobAlertsOpen) {
+  if (isMob && !mobOpen) {
     return (
       <div className="fa-mob-bar amber">
         <div className="fa-mob-main">
@@ -79,7 +78,7 @@ export function LeadExpiryBanner({
             일괄예약
           </button>
         )}
-        <button type="button" className="fa-mob-btn" onClick={onToggleMobAlerts}>
+        <button type="button" className="fa-mob-btn" onClick={() => setMobOpen(true)}>
           펼치기 ▾
         </button>
       </div>
@@ -148,7 +147,7 @@ export function LeadExpiryBanner({
           </button>
         )}
         {isMob && (
-          <button type="button" className="fa-btn sm" onClick={onToggleMobAlerts}>
+          <button type="button" className="fa-btn sm" onClick={() => setMobOpen(false)}>
             접기 ▴
           </button>
         )}
@@ -162,15 +161,14 @@ export function LeadHighBalanceBanner({
   hiList,
   mode = 'ot',
   isMob,
-  mobAlertsOpen,
-  onToggleMobAlerts,
   onOpenRoundModal,
   onSwitchTab,
 }) {
+  const [mobOpen, setMobOpen] = useState(false);
   if (!hiList.length) return null;
   const hiHours = Number(db.settings?.hiHours ?? 20);
 
-  if (isMob && !mobAlertsOpen) {
+  if (isMob && !mobOpen) {
     return (
       <div className="fa-mob-bar amber">
         <div className="fa-mob-main">
@@ -179,7 +177,7 @@ export function LeadHighBalanceBanner({
             <b>조정 {fh(hiHours)}h 초과 {hiList.length}명</b> · 최고 {hiList[0].m.name} {fh(hiList[0].st.bal)}h
           </span>
         </div>
-        <button type="button" className="fa-mob-btn" onClick={onToggleMobAlerts}>
+        <button type="button" className="fa-mob-btn" onClick={() => setMobOpen(true)}>
           펼치기 ▾
         </button>
       </div>
@@ -205,11 +203,6 @@ export function LeadHighBalanceBanner({
                 title={`클릭해서 ${x.m.name} 차수·수동보정 확인`}
               >
                 <b>{x.m.name}</b>
-                {x.seg?.teamId && (
-                  <span className="fa-badge gray" style={{ fontSize: 10, padding: '1px 5px' }}>
-                    {x.seg.teamId}
-                  </span>
-                )}
                 <span className="fa-badge amber" style={{ fontSize: 10, padding: '1px 6px' }}>
                   {fh(x.st.bal)}h
                 </span>
@@ -226,7 +219,7 @@ export function LeadHighBalanceBanner({
           </button>
         )}
         {isMob && (
-          <button type="button" className="fa-btn sm" onClick={onToggleMobAlerts}>
+          <button type="button" className="fa-btn sm" onClick={() => setMobOpen(false)}>
             접기 ▴
           </button>
         )}
@@ -361,10 +354,8 @@ export function MyAttendanceView({
   today,
   activeTeamId,
   isMob,
-  mobAlertsOpen,
   noticeAll,
   mobNoticeOpen,
-  onToggleMobAlerts,
   onToggleNoticeAll,
   onToggleMobNotice,
   onShiftMonth,
@@ -378,6 +369,8 @@ export function MyAttendanceView({
   onViewNotice,
   onSwitchTab,
 }) {
+  const [myHiOpen, setMyHiOpen] = useState(false);
+  const [myExpOpen, setMyExpOpen] = useState(false);
   const [y, m] = ym;
   const f = ds(y, m, 1);
   const l = ds(y, m, new Date(y, m, 0).getDate());
@@ -455,7 +448,7 @@ export function MyAttendanceView({
   return (
     <>
       {myHi && (
-        isMob && !mobAlertsOpen ? (
+        isMob && !myHiOpen ? (
           <div className="fa-mob-bar amber">
             <div className="fa-mob-main">
               <Clock size={15} />
@@ -463,7 +456,7 @@ export function MyAttendanceView({
                 <b>내 조정 {fh(rs.bal)}h</b> ({fh(hiHours)}h 초과 · 사용 권장)
               </span>
             </div>
-            <button type="button" className="fa-mob-btn" onClick={onToggleMobAlerts}>
+            <button type="button" className="fa-mob-btn" onClick={() => setMyHiOpen(true)}>
               상세 ▾
             </button>
           </div>
@@ -476,7 +469,7 @@ export function MyAttendanceView({
               </span>
             </div>
             {isMob && (
-              <button type="button" className="fa-mob-btn" onClick={onToggleMobAlerts}>
+              <button type="button" className="fa-mob-btn" onClick={() => setMyHiOpen(false)}>
                 접기 ▴
               </button>
             )}
@@ -485,7 +478,7 @@ export function MyAttendanceView({
       )}
 
       {r && r.end >= today && left <= warnDays && rs.bal !== 0 && (
-        isMob && !mobAlertsOpen ? (
+        isMob && !myExpOpen ? (
           <div className="fa-mob-bar amber">
             <div className="fa-mob-main">
               <AlertTriangle size={15} />
@@ -493,7 +486,7 @@ export function MyAttendanceView({
                 <b>내 차수 마감 D-{left}</b> · 잔여 {fh(rs.bal)}h ({nxt ? `${nxt.no}차 예약됨` : '미예약'})
               </span>
             </div>
-            <button type="button" className="fa-mob-btn" onClick={onToggleMobAlerts}>
+            <button type="button" className="fa-mob-btn" onClick={() => setMyExpOpen(true)}>
               상세 ▾
             </button>
           </div>
@@ -507,7 +500,7 @@ export function MyAttendanceView({
               </span>
             </div>
             {isMob && (
-              <button type="button" className="fa-mob-btn" onClick={onToggleMobAlerts}>
+              <button type="button" className="fa-mob-btn" onClick={() => setMyExpOpen(false)}>
                 접기 ▴
               </button>
             )}
@@ -521,8 +514,6 @@ export function MyAttendanceView({
           expList={leadExp}
           mode="my"
           isMob={isMob}
-          mobAlertsOpen={mobAlertsOpen}
-          onToggleMobAlerts={onToggleMobAlerts}
           onOpenRoundModal={onOpenRoundModal}
           onOpenBulkRound={onOpenBulkRound}
           onSwitchTab={onSwitchTab}
@@ -535,8 +526,6 @@ export function MyAttendanceView({
           hiList={leadHi}
           mode="my"
           isMob={isMob}
-          mobAlertsOpen={mobAlertsOpen}
-          onToggleMobAlerts={onToggleMobAlerts}
           onOpenRoundModal={onOpenRoundModal}
           onSwitchTab={onSwitchTab}
         />
@@ -938,7 +927,6 @@ export function TeamAttendanceView({
   memoOpen,
   memoTab,
   isMob,
-  mobAlertsOpen,
   noticeAll,
   mobNoticeOpen,
   onChangeTeam,
@@ -946,7 +934,6 @@ export function TeamAttendanceView({
   onChangeTeamMode,
   onToggleMemoOpen,
   onChangeMemoTab,
-  onToggleMobAlerts,
   onToggleNoticeAll,
   onToggleMobNotice,
   onOpenDay,
@@ -1109,8 +1096,6 @@ export function TeamAttendanceView({
           expList={teamExp}
           mode="team"
           isMob={isMob}
-          mobAlertsOpen={mobAlertsOpen}
-          onToggleMobAlerts={onToggleMobAlerts}
           onOpenRoundModal={onOpenRoundModal}
           onOpenBulkRound={onOpenBulkRound}
           onSwitchTab={onSwitchTab}
@@ -1123,8 +1108,6 @@ export function TeamAttendanceView({
           hiList={teamHi}
           mode="team"
           isMob={isMob}
-          mobAlertsOpen={mobAlertsOpen}
-          onToggleMobAlerts={onToggleMobAlerts}
           onOpenRoundModal={onOpenRoundModal}
           onSwitchTab={onSwitchTab}
         />
@@ -1493,9 +1476,7 @@ export function OvertimeView({
   today,
   otTeam,
   isMob,
-  mobAlertsOpen,
   onChangeOtTeam,
-  onToggleMobAlerts,
   onBulkApproveAdj,
   onApproveAdj,
   onRejectAdj,
@@ -1564,8 +1545,6 @@ export function OvertimeView({
             expList={expList}
             mode="ot"
             isMob={isMob}
-            mobAlertsOpen={mobAlertsOpen}
-            onToggleMobAlerts={onToggleMobAlerts}
             onOpenRoundModal={onOpenRoundModal}
             onOpenBulkRound={onOpenBulkRound}
           />
@@ -1574,8 +1553,6 @@ export function OvertimeView({
             hiList={hiList}
             mode="ot"
             isMob={isMob}
-            mobAlertsOpen={mobAlertsOpen}
-            onToggleMobAlerts={onToggleMobAlerts}
             onOpenRoundModal={onOpenRoundModal}
           />
         </>

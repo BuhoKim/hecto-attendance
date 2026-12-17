@@ -242,7 +242,6 @@ export default function FieldAttendanceAdminPage() {
   const [mobilePreview, setMobilePreview] = useState(false);
   const [windowMobile, setWindowMobile] = useState(false);
   const [mobPolicyOpen, setMobPolicyOpen] = useState(false);
-  const [mobAlertsOpen, setMobAlertsOpen] = useState(false);
   const [mobNoticeOpen, setMobNoticeOpen] = useState(false);
 
   const [modal, setModal] = useState(null);
@@ -1209,10 +1208,8 @@ export default function FieldAttendanceAdminPage() {
                 today={today}
                 activeTeamId={activeTeamId}
                 isMob={isMob}
-                mobAlertsOpen={mobAlertsOpen}
                 noticeAll={noticeAll}
                 mobNoticeOpen={mobNoticeOpen}
-                onToggleMobAlerts={() => setMobAlertsOpen((v) => !v)}
                 onToggleNoticeAll={() => setNoticeAll((v) => !v)}
                 onToggleMobNotice={() => setMobNoticeOpen((v) => !v)}
                 onShiftMonth={shiftMonth}
@@ -1239,7 +1236,6 @@ export default function FieldAttendanceAdminPage() {
                 memoOpen={memoOpen}
                 memoTab={memoTab}
                 isMob={isMob}
-                mobAlertsOpen={mobAlertsOpen}
                 noticeAll={noticeAll}
                 mobNoticeOpen={mobNoticeOpen}
                 onChangeTeam={setActiveTeamId}
@@ -1247,7 +1243,6 @@ export default function FieldAttendanceAdminPage() {
                 onChangeTeamMode={setTeamMode}
                 onToggleMemoOpen={() => setMemoOpen((v) => !v)}
                 onChangeMemoTab={setMemoTab}
-                onToggleMobAlerts={() => setMobAlertsOpen((v) => !v)}
                 onToggleNoticeAll={() => setNoticeAll((v) => !v)}
                 onToggleMobNotice={() => setMobNoticeOpen((v) => !v)}
                 onOpenDay={(empId, date) => setModal({ type: 'day', empId, date })}
@@ -1267,9 +1262,7 @@ export default function FieldAttendanceAdminPage() {
                 today={today}
                 otTeam={otTeam}
                 isMob={isMob}
-                mobAlertsOpen={mobAlertsOpen}
                 onChangeOtTeam={setOtTeam}
-                onToggleMobAlerts={() => setMobAlertsOpen((v) => !v)}
                 onBulkApproveAdj={handleBulkApproveAdj}
                 onApproveAdj={handleApproveAdj}
                 onRejectAdj={handleRejectAdj}

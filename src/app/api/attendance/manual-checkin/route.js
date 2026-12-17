@@ -11,7 +11,6 @@ import {
 } from '@/lib/supabaseDb';
 import { shiftKstDateKey } from '@/lib/kstDate';
 import { isLeaderPosition } from '@/lib/roleUtils';
-import { sendPushNotification } from '@/lib/pushService';
 
 const MANUAL_PREFIX = '수정요청-';
 
@@ -167,48 +166,6 @@ export async function POST(request) {
       note: normalizedNote,
     });
 
-    try {
-      const supabase = getAdminClient();
-      const { data: requestor } = await supabase
-        .from('sa_employees')
-        .select('name, dept')
-        .eq('emp_no', empNo)
-        .single();
-
-      if (requestor?.dept) {
-        const { data: deptMembers } = await supabase
-          .from('sa_employees')
-          .select('emp_no, position')
-          .eq('dept', requestor.dept)
-          .eq('is_active', true);
-
-        const { data: admins } = await supabase
-          .from('sa_profiles')
-          .select('emp_no')
-          .eq('is_admin', true);
-
-        const leaders = (deptMembers || []).filter(member => isLeaderPosition(member.position));
-
-        const targetEmpNos = new Set([
-          ...leaders.map(l => l.emp_no),
-          ...(admins || []).map(a => a.emp_no)
-        ]);
-        
-        targetEmpNos.delete(empNo); // Don't notify themselves
-
-        const pushTitle = '새로운 조정 요청';
-        const pushBody = `${requestor.name} 님의 ${requestTypeText} 요청이 등록되었습니다.`;
-
-        targetEmpNos.forEach(targetEmpNo => {
-          sendPushNotification(targetEmpNo, pushTitle, pushBody, '/?tab=MANUAL_APPROVAL').catch(err => {
-            console.error('Background push notification failed:', err);
-          });
-        });
-      }
-    } catch (pushErr) {
-      console.error('Failed to initiate push notification to leader:', pushErr);
-    }
-
     return NextResponse.json({
       success: true,
       message: '출퇴근 기록이 등록되었습니다. 관리자 확인 대기 중입니다.',
@@ -341,18 +298,6 @@ export async function PUT(request) {
       if (normalizeError) {
         throw normalizeError;
       }
-    }
-
-    try {
-      const decisionStr = decision === 'approved' ? '승인' : '반려';
-      const pushTitle = '조정 요청 결과';
-      const pushBody = `${targetCheckin.work_date} 일자의 ${requestType} 요청이 ${decisionStr}되었습니다.`;
-      // Run asynchronously to avoid blocking the response
-      sendPushNotification(targetCheckin.emp_no, pushTitle, pushBody, '/?tab=TRACKER').catch(err => {
-        console.error('Background push notification failed:', err);
-      });
-    } catch (pushErr) {
-      console.error('Failed to initiate push notification:', pushErr);
     }
 
     return NextResponse.json({ success: true, message: '처리가 완료되었습니다.' });
