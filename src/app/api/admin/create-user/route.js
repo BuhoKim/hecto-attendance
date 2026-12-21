@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getAdminClient } from '@/lib/supabaseClient';
 import { verifySession } from '@/lib/auth';
+import { invalidateFieldAttendanceCache } from '@/lib/fieldAttendanceCache';
 
 const COMPANY_CODE = '1600';
 
@@ -72,6 +73,8 @@ export async function POST(request) {
       dept: cleanTeam || existingEmployee?.dept || '',
       email,
       login_id: finalUserId,
+      ...(rank ? { rank } : {}),
+      ...(position ? { position } : {}),
       company_code: COMPANY_CODE,
       is_active: true,
       synced_at: new Date().toISOString(),
@@ -134,6 +137,8 @@ export async function POST(request) {
       backfillQueueError = queueErr.message;
       console.warn('[Create User API] leave backfill queue failed:', queueErr.message);
     }
+
+    invalidateFieldAttendanceCache();
 
     const successMessage = `${employeePayload.name || normalizedEmpNo}(${normalizedEmpNo}) 계정이 생성되었습니다. 최초 로그인 시 비밀번호 변경이 필요합니다.`;
 

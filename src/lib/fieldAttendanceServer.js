@@ -16,7 +16,7 @@ import { clearAttendanceCache } from './attendanceCache';
 import { getKstDateKey, getKstDateTimeKey, getKstMonthKey, shiftKstDateKey } from './kstDate';
 import { isExternalBusinessDept, normalizeEmpNoKey } from './dashboardUtils';
 import { buildFallbackHolidayMap } from './holidayFallback.mjs';
-import { isLeaderPosition, isExecutivePosition, isAdminRole } from './roleUtils';
+import { pickLatestProfile, resolveEmployeeRoleFields } from './adminEmployeeProfile';
 import { getFieldActionPermissionError } from './fieldAttendanceAuth';
 import { getLeaveMeta, getLeaveDisplayLabel } from './leaveRules';
 import {
@@ -49,14 +49,14 @@ import {
 const PAYLOAD_CACHE_TTL_MS = 60 * 1000;
 const MISSING_TABLE_TTL_MS = 10 * 60 * 1000;
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
-const payloadCache = new Map();
-const missingTableCache = new Map();
 let cachedMigrationSql = null;
+import {
+  payloadCache,
+  missingTableCache,
+  invalidateFieldAttendanceCache,
+} from './fieldAttendanceCache';
 
-export function invalidateFieldAttendanceCache() {
-  payloadCache.clear();
-  missingTableCache.clear();
-}
+export { invalidateFieldAttendanceCache };
 
 const isMissingTableError = (error) => {
   const msg = String(error?.message || '').toLowerCase();
@@ -871,12 +871,12 @@ export async function loadFieldAttendancePayload(
   ] = await Promise.all([
     supabase
       .from('sa_employees')
-      .select('emp_no, name, dept, status, is_active, hr_state_date')
+      .select('emp_no, name, dept, status, is_active, hr_state_date, rank, position')
       .order('dept', { ascending: true })
       .order('name', { ascending: true }),
     supabase
       .from('sa_profiles')
-      .select('id, emp_no, rank, position, is_admin'),
+      .select('id, emp_no, rank, position, is_admin, updated_at, created_at'),
     fetchEmployeeOvertimeRounds(null),
     fetchEmployeeSchedules(null),
     safeQuery('sa_field_projects', supabase.from('sa_field_projects').select('*').order('created_at', { ascending: true }), missingSet),
@@ -896,10 +896,17 @@ export async function loadFieldAttendancePayload(
   if (empRes.error) throw empRes.error;
   if (profileRes.error) throw profileRes.error;
 
-  const profileByEmpNo = new Map();
+  const profilesByEmpNo = new Map();
   (profileRes.data || []).forEach((p) => {
     const key = normalizeEmpNoKey(p.emp_no);
-    if (key) profileByEmpNo.set(key, p);
+    if (!key) return;
+    if (!profilesByEmpNo.has(key)) profilesByEmpNo.set(key, []);
+    profilesByEmpNo.get(key).push(p);
+  });
+  const profileByEmpNo = new Map();
+  profilesByEmpNo.forEach((rows, key) => {
+    const latest = pickLatestProfile(rows);
+    if (latest) profileByEmpNo.set(key, latest);
   });
 
   const roundEmpSet = new Set((baseOvertimeRounds || []).map((r) => normalizeEmpNoKey(r.emp_no)));
@@ -997,8 +1004,8 @@ export async function loadFieldAttendancePayload(
     const empKey = normalizeEmpNoKey(empNo);
     const profile = profileByEmpNo.get(empKey) || {};
     const teamId = normalizeTeamKey(emp.dept || '사업관리 1팀');
-    const isAdmin = isAdminRole(profile);
-    const isLead = isLeaderPosition(profile.position) || isExecutivePosition(profile.position);
+    const { isAdmin, isLeader: isLead, position: effectivePosition, rank: effectiveRank } =
+      resolveEmployeeRoleFields({ employee: emp, profile });
     const role = isAdmin ? 'admin' : isLead ? 'lead' : 'member';
     const baseSch = employeeScheduleMap.get(empKey) || {};
     const customAssigns = assignByEmp.get(empKey) || [];
@@ -1031,8 +1038,8 @@ export async function loadFieldAttendancePayload(
       empNo,
       name: emp.name || empNo,
       dept: emp.dept || teamId,
-      rank: profile.rank || '매니저',
-      position: profile.position || '',
+      rank: effectiveRank || '매니저',
+      position: effectivePosition,
       empType: customAssigns[0]?.emp_type || (isLead ? '팀장' : isAdmin ? '관리자' : '정규직'),
       role,
       joinDate,

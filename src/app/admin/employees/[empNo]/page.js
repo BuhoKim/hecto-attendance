@@ -67,6 +67,7 @@ export default function EmployeeDetailPage() {
     try {
       setSaving(true);
       setMessage('');
+      setError('');
       const res = await fetch('/api/admin/employees', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },

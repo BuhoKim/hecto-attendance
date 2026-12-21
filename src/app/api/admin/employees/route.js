@@ -3,21 +3,43 @@ import { publicErrorMessage } from '@/lib/apiError.mjs';
 import { verifySession } from '@/lib/auth';
 import { getAdminClient } from '@/lib/supabaseClient';
 import { isAdminRole } from '@/lib/roleUtils';
-import { pickLatestProfile } from '@/lib/adminEmployeeProfile';
+import { buildEmployeeMasterUpdate, pickLatestProfile } from '@/lib/adminEmployeeProfile';
+import { invalidateFieldAttendanceCache } from '@/lib/fieldAttendanceCache';
 
 const normalizeEmpNo = (value) => String(value ?? '').trim();
 
-async function findAuthUserByEmpNo(supabase, empNo) {
+async function listAllAuthUsers(supabase) {
+  const users = [];
+  let page = 1;
+  const perPage = 1000;
+  while (true) {
+    const { data, error } = await supabase.auth.admin.listUsers({ page, perPage });
+    if (error) throw error;
+    const batch = data?.users || [];
+    users.push(...batch);
+    if (batch.length < perPage) break;
+    page += 1;
+  }
+  return users;
+}
+
+async function findAuthUserForEmployee(supabase, empNo, employee = null) {
   const target = normalizeEmpNo(empNo);
-  if (!target) return null;
+  const loginId = normalizeEmpNo(employee?.login_id).toLowerCase();
+  const empEmail = normalizeEmpNo(employee?.email).toLowerCase();
+  if (!target && !loginId && !empEmail) return null;
 
   try {
-    const { data, error } = await supabase.auth.admin.listUsers();
-    if (error) return null;
-    const users = data?.users || [];
+    const users = await listAllAuthUsers(supabase);
     return users.find((user) => {
-      const localPart = String(user?.email || '').split('@')[0];
-      return localPart === target || normalizeEmpNo(localPart) === target;
+      const email = String(user?.email || '').trim().toLowerCase();
+      const localPart = email.split('@')[0];
+      const metaEmpNo = normalizeEmpNo(user?.user_metadata?.emp_no);
+      return (
+        (empEmail && email === empEmail) ||
+        (loginId && localPart === loginId) ||
+        (target && (localPart === target || normalizeEmpNo(localPart) === target || metaEmpNo === target))
+      );
     }) || null;
   } catch {
     return null;
@@ -36,8 +58,8 @@ export async function GET(request) {
 
     const supabase = getAdminClient();
     const [empRes, profileRes] = await Promise.all([
-      supabase.from('sa_employees').select('emp_no, name, dept, email, login_id, status, is_active').order('name', { ascending: true }),
-      supabase.from('sa_profiles').select('id, emp_no, rank, position, is_admin, must_change_password'),
+      supabase.from('sa_employees').select('emp_no, name, dept, email, login_id, rank, position, status, is_active').order('name', { ascending: true }),
+      supabase.from('sa_profiles').select('id, emp_no, rank, position, is_admin, must_change_password, updated_at, created_at'),
     ]);
 
     if (empRes.error) {
@@ -49,10 +71,8 @@ export async function GET(request) {
 
     let userMap = new Map();
     try {
-      const { data: userData, error: userErr } = await supabase.auth.admin.listUsers();
-      if (!userErr) {
-        userMap = new Map((userData?.users || []).map((user) => [user.id, user]));
-      }
+      const users = await listAllAuthUsers(supabase);
+      userMap = new Map(users.map((user) => [user.id, user]));
     } catch (userListErr) {
       console.warn('[Admin Employees GET] user list skipped:', userListErr.message);
     }
@@ -74,8 +94,8 @@ export async function GET(request) {
         dept: emp.dept ?? '',
         email: emp.email || user?.email || '',
         loginId: emp.login_id || (user?.email ? user.email.split('@')[0] : ''),
-        rank: profile?.rank ?? '',
-        position: profile?.position ?? '',
+        rank: profile?.rank || emp.rank || '',
+        position: profile?.position || emp.position || '',
         isAdmin: isAdminRole(profile || {}),
         mustChangePassword: !!profile?.must_change_password,
         hasAccount: !!profile,
@@ -145,12 +165,21 @@ export async function PATCH(request) {
       return NextResponse.json({ error: `프로필 확인 실패: ${profileFindErr.message}` }, { status: 500 });
     }
 
-    const updateEmployeePayload = {};
-    if (name !== '') updateEmployeePayload.name = name;
-    if (dept !== '') updateEmployeePayload.dept = dept;
-    if (status !== undefined) {
-      updateEmployeePayload.status = status;
-      updateEmployeePayload.is_active = (status === 'active');
+    const updateEmployeePayload = buildEmployeeMasterUpdate({
+      name,
+      dept,
+      rank,
+      position,
+      status,
+    });
+
+    const { data: empRow, error: empLookupErr } = await supabase
+      .from('sa_employees')
+      .select('emp_no, email, login_id')
+      .eq('emp_no', empNo)
+      .maybeSingle();
+    if (empLookupErr) {
+      return NextResponse.json({ error: `직원 확인 실패: ${empLookupErr.message}` }, { status: 500 });
     }
 
     if (Object.keys(updateEmployeePayload).length > 0) {
@@ -180,10 +209,10 @@ export async function PATCH(request) {
         return NextResponse.json({ error: `프로필 수정 실패: ${profileErr.message}` }, { status: 500 });
       }
     } else if (isAdmin) {
-      const authUser = await findAuthUserByEmpNo(supabase, empNo);
+      const authUser = await findAuthUserForEmployee(supabase, empNo, empRow);
       if (!authUser?.id) {
         return NextResponse.json({
-          error: '이 직원은 아직 로그인 계정이 없어 관리자 권한을 저장할 수 없습니다. 먼저 계정을 생성해주세요.',
+          error: '이 직원은 아직 로그인 계정이 없어 관리자 권한을 저장할 수 없습니다. 직원이 네이버웍스 SSO로 1회 로그인하거나 오른쪽에서 계정을 생성한 뒤 다시 지정해주세요.',
         }, { status: 400 });
       }
 
@@ -199,6 +228,7 @@ export async function PATCH(request) {
       }
     }
 
+    invalidateFieldAttendanceCache();
     return NextResponse.json({ success: true, message: '직원 정보가 수정되었습니다.' });
   } catch (err) {
     console.error('[Admin Employees PATCH]', err);

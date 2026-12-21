@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getAdminClient } from '@/lib/supabaseClient';
-import { isAdminRole } from '@/lib/roleUtils';
+import { resolveEmployeeRoleFields } from '@/lib/adminEmployeeProfile';
 import { AUTH_MODE_COOKIE, MASTER_LOGIN_EMAIL, createAuthModeCookie } from '@/lib/authMode';
 import { checkRateLimit, clearRateLimit, getRequestIp } from '@/lib/rateLimit';
 
@@ -134,12 +134,15 @@ export async function POST(request) {
         return NextResponse.json({ error: '사용할 수 없는 계정입니다. 관리자에게 문의해 주세요.' }, { status: 403 });
       }
     }
-    const resolvedIsAdmin = isMasterAccount
-      ? masterRequested
-      : isAdminRole(profile || {});
-    const position = employeeMode ? '' : (profile?.position || '');
-    const rank = employeeMode ? '' : (profile?.rank || '');
-    const isLeader = Boolean(position === '팀장' || position === '실장' || resolvedIsAdmin);
+    const resolvedRoles = resolveEmployeeRoleFields({
+      employee: employeeMode ? null : matchedEmp,
+      profile: employeeMode ? null : profile,
+      isMaster: masterRequested,
+    });
+    const resolvedIsAdmin = resolvedRoles.isAdmin;
+    const position = employeeMode ? '' : resolvedRoles.position;
+    const rank = employeeMode ? '' : resolvedRoles.rank;
+    const isLeader = resolvedRoles.isLeader;
 
     // 부트스트랩 프로필 생성
     if (!profile && userId && realEmpNo) {
