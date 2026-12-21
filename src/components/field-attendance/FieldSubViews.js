@@ -22,6 +22,7 @@ import {
   isActiveOn,
   nextRound,
   normalizeTeamKey,
+  resolveMoveModalDefaults,
   roundMonthsLabel,
   roundStatsForMember,
   roundStatus,
@@ -2648,6 +2649,7 @@ export function AdminManageView({
   onDeleteHoliday,
 }) {
   const [bkTeam, setBkTeam] = useState(activeTeamId);
+  const [bkTeamTouched, setBkTeamTouched] = useState(false);
   const [boardGroupBy, setBoardGroupBy] = useState('team');
   const [peopleProjFilter, setPeopleProjFilter] = useState('all');
   const [newPjName, setNewPjName] = useState('');
@@ -2665,6 +2667,17 @@ export function AdminManageView({
   ];
 
   const actMembers = (db.members || []).filter((m) => m.role !== 'admin');
+  const selectedMovers = selIds.map((id) => actMembers.find((m) => m.id === id)).filter(Boolean);
+  const effectiveBkTeam = bkTeamTouched
+    ? bkTeam
+    : selectedMovers.length > 0
+      ? resolveMoveModalDefaults({
+          movers: selectedMovers,
+          projects: db.projects,
+          teams: db.teams,
+          today,
+        }).teamId
+      : bkTeam;
   const projOf = (pid) => (db.projects || []).find((p) => p.id === pid);
 
   const cols = db.teams
@@ -2712,17 +2725,38 @@ export function AdminManageView({
             }}
           >
             <b>{selIds.length}명 선택</b>
-            <select className="fa-select" style={{ minHeight: 32 }} value={bkTeam} onChange={(e) => setBkTeam(e.target.value)}>
+            <select
+              className="fa-select"
+              style={{ minHeight: 32 }}
+              value={effectiveBkTeam}
+              onChange={(e) => {
+                setBkTeam(e.target.value);
+                setBkTeamTouched(true);
+              }}
+            >
               {db.teams.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}
                 </option>
               ))}
             </select>
-            <button type="button" className="fa-btn primary sm" disabled={selIds.length === 0} onClick={() => onOpenMoveModal(selIds, bkTeam)}>
+            <button
+              type="button"
+              className="fa-btn primary sm"
+              disabled={selIds.length === 0}
+              onClick={() => onOpenMoveModal(selIds, bkTeamTouched ? bkTeam : '')}
+            >
               선택 인원 이동
             </button>
-            <button type="button" className="fa-btn sm" disabled={selIds.length === 0} onClick={onClearPick}>
+            <button
+              type="button"
+              className="fa-btn sm"
+              disabled={selIds.length === 0}
+              onClick={() => {
+                setBkTeamTouched(false);
+                onClearPick();
+              }}
+            >
               선택 해제
             </button>
             <div className="fa-filter-tabs" style={{ padding: 3 }}>
@@ -2783,7 +2817,11 @@ export function AdminManageView({
                                   {m.leaveDate && <div className="fa-small fa-mute">종료 {m.leaveDate}</div>}
                                 </div>
                                 {c.id && (
-                                  <button type="button" className="fa-btn sm" onClick={() => onOpenMoveModal([m.id], activeTeamId)}>
+                                  <button
+                                    type="button"
+                                    className="fa-btn sm"
+                                    onClick={() => onOpenMoveModal([m.id], segAt(m, today)?.teamId || c.id)}
+                                  >
                                     이동
                                   </button>
                                 )}
@@ -2841,7 +2879,7 @@ export function AdminManageView({
                               <b>{m.name}</b> {renderEmpTypeBadge(m.empType)}
                               <div className="fa-small fa-mute">{seg?.teamId || m.dept}</div>
                             </div>
-                            <button type="button" className="fa-btn sm" onClick={() => onOpenMoveModal([m.id], seg?.teamId || activeTeamId)}>
+                            <button type="button" className="fa-btn sm" onClick={() => onOpenMoveModal([m.id], seg?.teamId || m.dept || '')}>
                               이동
                             </button>
                           </div>

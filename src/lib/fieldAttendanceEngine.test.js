@@ -18,6 +18,7 @@ import {
   nextRound,
   normalizeTeamKey,
   parseAdjReason,
+  resolveMoveModalDefaults,
   roundStatsForMember,
   suggestShortfallSlotStarts,
   summarizeSelectedSlots,
@@ -399,4 +400,51 @@ test('accrual approval allows downward adjustment in 0.5h steps and clamps above
   const dec22 = calcDayForMember(db, member, '2026-12-22', '2026-12-23');
   assert.equal(dec22.rawOt, 2.5);
   assert.equal(dec22.ot, 2.5);
+});
+
+test('resolveMoveModalDefaults preserves mover current team and project when opening move modal', () => {
+  const db = baseDb();
+  const projects = [
+    { id: 'pj_active', name: '테스트 프로젝트', active: true },
+    { id: 'pj_closed', name: '종료 프로젝트', active: false },
+  ];
+  const m4Unassigned = {
+    id: '20250063',
+    name: '김용수',
+    dept: '사업관리 4팀',
+    assign: [{ teamId: '사업관리 4팀', projectId: '', from: '2026-12-01', to: null }],
+  };
+  const m4Assigned = {
+    id: '20250064',
+    name: '홍길동',
+    dept: '사업관리 4팀',
+    assign: [{ teamId: '사업관리 4팀', projectId: 'pj_active', from: '2026-12-01', to: null }],
+  };
+  const m2ClosedProj = {
+    id: '20250065',
+    name: '이영희',
+    dept: '사업관리 2팀',
+    assign: [{ teamId: '사업관리 2팀', projectId: 'pj_closed', from: '2026-12-01', to: null }],
+  };
+
+  assert.deepEqual(
+    resolveMoveModalDefaults({ movers: [m4Unassigned], projects, teams: db.teams, today: '2026-12-21' }),
+    { teamId: '사업관리 4팀', projectId: '' }
+  );
+  assert.deepEqual(
+    resolveMoveModalDefaults({ movers: [m4Assigned], projects, teams: db.teams, today: '2026-12-21' }),
+    { teamId: '사업관리 4팀', projectId: 'pj_active' }
+  );
+  assert.deepEqual(
+    resolveMoveModalDefaults({ movers: [m4Unassigned, m4Assigned], projects, teams: db.teams, today: '2026-12-21' }),
+    { teamId: '사업관리 4팀', projectId: '__keep' }
+  );
+  assert.deepEqual(
+    resolveMoveModalDefaults({ movers: [m2ClosedProj], projects, teams: db.teams, today: '2026-12-21' }),
+    { teamId: '사업관리 2팀', projectId: '__keep' }
+  );
+  assert.deepEqual(
+    resolveMoveModalDefaults({ movers: [m4Unassigned], defaultTeam: '사업관리 3팀', projects, teams: db.teams, today: '2026-12-21' }),
+    { teamId: '사업관리 3팀', projectId: '' }
+  );
 });

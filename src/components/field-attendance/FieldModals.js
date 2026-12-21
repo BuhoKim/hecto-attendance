@@ -19,6 +19,7 @@ import {
   nextRound,
   pad2,
   parseTimeRangesToIntervals,
+  resolveMoveModalDefaults,
   roundMonthsLabel,
   roundStatsForMember,
   roundStatus,
@@ -1799,8 +1800,15 @@ export function NewYearResetModal({ db, members, today, onClose, onConfirm }) {
 }
 
 export function MoveMemberModal({ db, movers, defaultTeam, today, onClose, onConfirm }) {
-  const [teamId, setTeamId] = useState(defaultTeam || db.teams[0]?.id || '사업관리 1팀');
-  const [projectId, setProjectId] = useState('__keep');
+  const initialMove = resolveMoveModalDefaults({
+    movers,
+    defaultTeam,
+    projects: db.projects,
+    teams: db.teams,
+    today,
+  });
+  const [teamId, setTeamId] = useState(initialMove.teamId);
+  const [projectId, setProjectId] = useState(initialMove.projectId);
   const [fromDate, setFromDate] = useState(today);
   const [carryOver, setCarryOver] = useState(false);
   const [busy, setBusy] = useState(false);

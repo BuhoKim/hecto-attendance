@@ -562,6 +562,36 @@ export function calcProjectedOtForTimes(db, member, d, inTime, outTime) {
   }).ot;
 }
 
+/** Resolves default teamId and projectId for MoveMemberModal from movers' current assignments. */
+export function resolveMoveModalDefaults({
+  movers = [],
+  defaultTeam = '',
+  projects = [],
+  teams = [],
+  today = '',
+}) {
+  const segs = movers.map((m) => segAt(m, today));
+  const moverTeams = Array.from(
+    new Set(
+      movers
+        .map((m, idx) => normalizeTeamKey(segs[idx]?.teamId || m.dept || ''))
+        .filter(Boolean)
+    )
+  );
+  const teamId =
+    normalizeTeamKey(defaultTeam) ||
+    (moverTeams.length === 1 ? moverTeams[0] : moverTeams[0] || teams[0]?.id || '사업관리 1팀');
+
+  const activeProjSet = new Set((projects || []).filter((p) => p.active).map((p) => p.id));
+  const moverProjects = Array.from(new Set(segs.map((s) => s?.projectId || '')));
+  let projectId = '__keep';
+  if (moverProjects.length === 1) {
+    const p = moverProjects[0];
+    if (p === '' || activeProjSet.has(p)) projectId = p;
+  }
+  return { teamId, projectId };
+}
+
 /** Builds descending 0.5h increment options capped at rawOt (always <= projected hours). */
 export function buildAccrualHourOptions(rawOt) {
   const maxH = Math.max(0, Math.round(Number(rawOt || 0) * 2) / 2);
