@@ -1597,13 +1597,102 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
   .fa-shell .fa-local-refresh, .fa-shell .fa-toolbar-actions:has(> .fa-local-refresh:only-child) { display: none; }
 }
 
-.fa-my-proj-card {
-  padding: 12px 16px;
-  gap: 0;
+.fa-top-strip {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 10px 14px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
-.fa-shell.is-mobile .fa-my-proj-card {
-  padding: 10px 12px;
+.fa-top-strip-left,
+.fa-top-strip-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fa-lead-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.fa-summary-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: var(--shadow-card);
+}
+
+.fa-summary-card.is-blue {
+  border-color: rgba(91, 136, 214, 0.36);
+  background: rgba(91, 136, 214, 0.06);
+}
+
+.fa-summary-card.is-amber {
+  border-color: rgba(201, 150, 75, 0.36);
+  background: rgba(201, 150, 75, 0.08);
+}
+
+.fa-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fa-summary-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-1);
+  flex-wrap: wrap;
+}
+
+.fa-summary-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.fa-summary-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.fa-notice-empty-bar {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fa-shell.is-mobile .fa-top-strip {
+  padding: 9px 11px;
+}
+
+.fa-shell.is-mobile .fa-lead-summary-grid {
+  grid-template-columns: 1fr;
+  gap: 8px;
 }
 
 .fa-accrual-strip {

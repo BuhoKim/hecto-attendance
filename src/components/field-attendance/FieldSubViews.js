@@ -95,13 +95,206 @@ function teamNotices(notices, teamId) {
     || normalizeTeamKey(n.teamId) === normalizeTeamKey(teamId));
 }
 
-function alertTitle(expiring, high, notices = [], canPost = false, extra = []) {
+function alertTitle(expiring, high, notices = [], canPost = false, extra = [], pendingAccruals = 0) {
   return [
     ...extra,
+    pendingAccruals > 0 && `전날 승인 ${pendingAccruals}건`,
     expiring.length > 0 && `마감 임박 ${expiring.length}명`,
     high.length > 0 && `잔여 초과 ${high.length}명`,
     notices.length ? `공지 ${notices.length}건` : canPost && '공지 등록',
   ].filter(Boolean).join(' · ');
+}
+
+function LeadOverviewCards({
+  db,
+  today,
+  expList = [],
+  hiList = [],
+  pendingAccruals = [],
+  showAccrual = true,
+  mode = 'my',
+  onOpenDay,
+  onOpenRoundModal,
+  onOpenBulkRound,
+  onBulkDecideAccrual,
+  onSwitchTab,
+}) {
+  const [expandAccrual, setExpandAccrual] = useState(false);
+  const [expandExp, setExpandExp] = useState(false);
+  const [expandHi, setExpandHi] = useState(false);
+
+  const hasCards = showAccrual || expList.length > 0 || hiList.length > 0;
+  if (!hasCards) return null;
+
+  const hiHours = Number(db.settings?.hiHours ?? 20);
+  const unres = expList.filter((x) => !x.nxt);
+  const yesterday = addDays(today, -1);
+  const yesterdayCount = pendingAccruals.filter((x) => x.d === yesterday).length;
+  const totalPendingH = pendingAccruals.reduce((s, x) => s + Number(x.pendingOt || 0), 0);
+
+  const visibleAccruals = expandAccrual ? pendingAccruals : pendingAccruals.slice(0, 3);
+  const visibleExp = expandExp ? expList : expList.slice(0, 3);
+  const visibleHi = expandHi ? hiList : hiList.slice(0, 3);
+
+  return (
+    <div className="fa-lead-summary-grid">
+      {showAccrual && (
+        <div className={`fa-summary-card ${pendingAccruals.length > 0 ? 'is-blue' : ''}`}>
+          <div className="fa-summary-head">
+            <div className="fa-summary-title">
+              <CheckCircle2 size={15} color={pendingAccruals.length > 0 ? 'var(--blue)' : 'var(--text-3)'} />
+              <span>전날 조정 승인</span>
+              {pendingAccruals.length > 0 ? (
+                <span className="fa-badge blue">
+                  {pendingAccruals.length}건 · +{fh(totalPendingH)}h
+                </span>
+              ) : (
+                <span className="fa-badge gray">대기 0건</span>
+              )}
+              {yesterdayCount > 0 && pendingAccruals.length !== yesterdayCount && (
+                <span className="fa-badge wait" style={{ fontSize: 10 }}>전날 {yesterdayCount}</span>
+              )}
+            </div>
+            <div className="fa-summary-actions">
+              {pendingAccruals.length > 0 && onBulkDecideAccrual && (
+                <button
+                  type="button"
+                  className="fa-btn primary sm"
+                  onClick={() => onBulkDecideAccrual(pendingAccruals, 'approved')}
+                >
+                  일괄 승인
+                </button>
+              )}
+              {mode !== 'ot' && (
+                <button type="button" className="fa-btn sm" onClick={() => onSwitchTab('ot')}>
+                  상세
+                </button>
+              )}
+            </div>
+          </div>
+          {pendingAccruals.length > 0 ? (
+            <div className="fa-summary-chips">
+              {visibleAccruals.map((item) => (
+                <button
+                  key={`${item.m.id}_${item.d}`}
+                  type="button"
+                  className="fa-exp-chip"
+                  onClick={() => onOpenDay?.(item.m.id, item.d)}
+                  title={`${item.m.name} ${item.d} 퇴근 ${item.effOut || '-'} · 클릭해 상세 승인`}
+                >
+                  <b>{item.m.name}</b>
+                  <span className="fa-small fa-mute">{item.d.slice(5)}</span>
+                  <span className="fa-badge blue" style={{ fontSize: 10, padding: '1px 5px' }}>
+                    +{fh(item.pendingOt)}h
+                  </span>
+                </button>
+              ))}
+              {pendingAccruals.length > 3 && (
+                <button type="button" className="fa-exp-chip" onClick={() => setExpandAccrual((v) => !v)}>
+                  {expandAccrual ? '접기' : `+${pendingAccruals.length - 3}명`}
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="fa-small fa-mute">전날 퇴근 기준 승인 대기 건이 없습니다.</div>
+          )}
+        </div>
+      )}
+
+      {expList.length > 0 && (
+        <div className="fa-summary-card is-amber">
+          <div className="fa-summary-head">
+            <div className="fa-summary-title">
+              <AlertTriangle size={15} color="var(--amber)" />
+              <span>차수 마감 임박</span>
+              <span className="fa-badge amber">{expList.length}명</span>
+              <span className={`fa-badge ${unres.length > 0 ? 'red' : 'green'}`} style={{ fontSize: 10 }}>
+                {unres.length > 0 ? `미예약 ${unres.length}` : '모두 예약'}
+              </span>
+            </div>
+            <div className="fa-summary-actions">
+              {unres.length > 0 && (
+                <button
+                  type="button"
+                  className="fa-btn primary sm"
+                  onClick={() => onOpenBulkRound(unres.map((x) => x.m.id))}
+                >
+                  일괄 예약
+                </button>
+              )}
+              {mode !== 'ot' && (
+                <button type="button" className="fa-btn sm" onClick={() => onSwitchTab('ot')}>
+                  상세
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="fa-summary-chips">
+            {visibleExp.map((x) => (
+              <button
+                key={x.m.id}
+                type="button"
+                className="fa-exp-chip"
+                onClick={() => onOpenRoundModal(x.m.id)}
+                title={`클릭해서 ${x.m.name} 차수 관리·예약`}
+              >
+                <b>{x.m.name}</b>
+                <span className="fa-badge red" style={{ fontSize: 10, padding: '1px 5px' }}>
+                  D-{x.left}
+                </span>
+                <span className="fa-num">{fh(x.st.bal)}h</span>
+              </button>
+            ))}
+            {expList.length > 3 && (
+              <button type="button" className="fa-exp-chip" onClick={() => setExpandExp((v) => !v)}>
+                {expandExp ? '접기' : `+${expList.length - 3}명`}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {hiList.length > 0 && (
+        <div className="fa-summary-card is-amber">
+          <div className="fa-summary-head">
+            <div className="fa-summary-title">
+              <Clock size={15} color="var(--amber)" />
+              <span>조정 {fh(hiHours)}h 초과</span>
+              <span className="fa-badge amber">{hiList.length}명</span>
+            </div>
+            <div className="fa-summary-actions">
+              {mode !== 'ot' && (
+                <button type="button" className="fa-btn sm" onClick={() => onSwitchTab('ot')}>
+                  상세
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="fa-summary-chips">
+            {visibleHi.map((x) => (
+              <button
+                key={x.m.id}
+                type="button"
+                className="fa-exp-chip"
+                onClick={() => onOpenRoundModal(x.m.id)}
+                title={`클릭해서 ${x.m.name} 차수·수동보정 확인`}
+              >
+                <b>{x.m.name}</b>
+                <span className="fa-badge amber" style={{ fontSize: 10, padding: '1px 6px' }}>
+                  {fh(x.st.bal)}h
+                </span>
+              </button>
+            ))}
+            {hiList.length > 3 && (
+              <button type="button" className="fa-exp-chip" onClick={() => setExpandHi((v) => !v)}>
+                {expandHi ? '접기' : `+${hiList.length - 3}명`}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function LeadExpiryBanner({
@@ -296,7 +489,37 @@ export function NoticeBoard({
   const list = teamNotices(notices, targetTeamId)
     .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || String(b.createdAt).localeCompare(String(a.createdAt)));
 
-  if (!list.length && !isLead) return null;
+  if (!list.length) {
+    if (!isLead) return null;
+    if (isMob && !mobNoticeOpen) {
+      return (
+        <div className="fa-mob-bar blue">
+          <div className="fa-mob-main">
+            <Megaphone size={15} color="var(--blue)" />
+            <span className="fa-badge blue" style={{ fontSize: 10, padding: '1px 6px', flexShrink: 0 }}>
+              공지 0
+            </span>
+            <span className="fa-mob-txt fa-mute">등록된 공지 없음</span>
+          </div>
+          <button type="button" className="fa-mob-btn" onClick={() => onOpenNoticeForm(null, targetTeamId)}>
+            + 공지 등록
+          </button>
+        </div>
+      );
+    }
+    return (
+      <div className="fa-notice-empty-bar">
+        <div className="fa-notice-title" style={{ fontSize: 13 }}>
+          <Megaphone size={15} color="var(--blue)" />
+          <span>팀장 공지</span>
+          <span className="fa-badge gray">{tName} · 0건</span>
+        </div>
+        <button type="button" className="fa-btn primary sm" onClick={() => onOpenNoticeForm(null, targetTeamId)}>
+          + 공지 등록
+        </button>
+      </div>
+    );
+  }
   const visible = noticeAll ? list : list.slice(0, 2);
   const tName = targetTeamId && targetTeamId !== 'all' ? targetTeamId : '전체 팀';
 
@@ -398,7 +621,7 @@ export function NoticeBoard({
   );
 }
 
-function MyProjectStatusCard({ db, actor, today }) {
+function MyProjectStatusStrip({ db, actor, today, targetTeamId, isLead, noticeCount, onOpenNoticeForm }) {
   const projects = db.projects || [];
   const mySeg = segAt(actor, today);
   const myProj = projects.find((p) => p.id === mySeg?.projectId) || null;
@@ -410,33 +633,39 @@ function MyProjectStatusCard({ db, actor, today }) {
     : null;
 
   return (
-    <section className="fa-card fa-my-proj-card">
-      <div className="fa-card-header" style={{ marginBottom: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <span className="fa-card-title" style={{ fontSize: 14 }}>내 프로젝트 현황</span>
-          <span className="fa-badge gray">내 소속: {mySeg?.teamId || actor.dept || '-'}</span>
-          {myProj ? (
-            <span className="fa-badge blue">
-              내 프로젝트:{' '}
-              <span className="fa-pj" style={{ '--c': myProj.color, marginLeft: 4 }}>
-                {myProj.name}
-              </span>
+    <section className="fa-top-strip">
+      <div className="fa-top-strip-left">
+        <span className="fa-card-title" style={{ fontSize: 13.5 }}>내 프로젝트 현황</span>
+        <span className="fa-badge gray">내 소속: {mySeg?.teamId || actor.dept || '-'}</span>
+        {myProj ? (
+          <span className="fa-badge blue">
+            내 프로젝트:{' '}
+            <span className="fa-pj" style={{ '--c': myProj.color, marginLeft: 4 }}>
+              {myProj.name}
             </span>
-          ) : (
-            <span className="fa-badge wait">내 프로젝트: 미배정</span>
-          )}
-          {myProj && mySeg?.from && (
-            <span className="fa-small fa-mute">
-              배정 기간: {mySeg.from} ~ {mySeg.to || '진행 중'}
-            </span>
-          )}
-        </div>
+          </span>
+        ) : (
+          <span className="fa-badge wait">내 프로젝트: 미배정</span>
+        )}
+        {myProj && mySeg?.from && (
+          <span className="fa-small fa-mute">
+            배정 기간: {mySeg.from} ~ {mySeg.to || '진행 중'}
+          </span>
+        )}
         {nextAssign && (
           <span className="fa-badge purple" style={{ fontSize: 11 }}>
             예정 ({nextAssign.from}~): {nextProj ? `${nextAssign.teamId} · ${nextProj.name}` : nextAssign.teamId}
           </span>
         )}
       </div>
+      {isLead && noticeCount === 0 && (
+        <div className="fa-top-strip-right">
+          <span className="fa-badge gray" style={{ fontSize: 11 }}>팀장 공지 0건</span>
+          <button type="button" className="fa-btn primary sm" onClick={() => onOpenNoticeForm(null, targetTeamId)}>
+            + 공지 등록
+          </button>
+        </div>
+      )}
     </section>
   );
 }
@@ -461,6 +690,7 @@ export function MyAttendanceView({
   onWithdrawAdj,
   onOpenNoticeForm,
   onViewNotice,
+  onBulkDecideAccrual,
   onSwitchTab,
 }) {
   const [myHiOpen, setMyHiOpen] = useState(false);
@@ -477,6 +707,8 @@ export function MyAttendanceView({
   const isLead = actor.role === 'lead' || actor.role === 'admin';
   const leadExp = isLead ? expiringForLead(db, actor, today) : [];
   const leadHi = isLead ? highBalanceForLead(db, actor, today) : [];
+  const leadAccruals = isLead ? accrualItemsForLead(db, actor, today) : [];
+  const myTeamNotices = teamNotices(db.notices, myTeamId);
 
   let mOt = 0;
   let mPendingOt = 0;
@@ -544,9 +776,19 @@ export function MyAttendanceView({
 
   return (
     <>
-      <MobileFold mobile={isMob} title={alertTitle(leadExp, leadHi, teamNotices(db.notices, myTeamId), isLead, [
+      <MyProjectStatusStrip
+        db={db}
+        actor={actor}
+        today={today}
+        targetTeamId={myTeamId}
+        isLead={isLead}
+        noticeCount={myTeamNotices.length}
+        onOpenNoticeForm={onOpenNoticeForm}
+      />
+
+      <MobileFold mobile={isMob} title={alertTitle(leadExp, leadHi, myTeamNotices, false, [
         mMissing > 0 && `퇴근 누락 ${mMissing}건`, myExpiry && `내 마감 D-${left}`, myHi && `내 잔여 ${fh(hiHours)}h 초과`,
-      ])}>
+      ], leadAccruals.length)}>
         {myHi && (
           isMob && !myHiOpen ? (
             <div className="fa-mob-bar amber">
@@ -609,24 +851,18 @@ export function MyAttendanceView({
         )}
 
         {isLead && (
-          <LeadExpiryBanner
+          <LeadOverviewCards
             db={db}
+            today={today}
             expList={leadExp}
+            hiList={leadHi}
+            pendingAccruals={leadAccruals}
+            showAccrual
             mode="my"
-            isMob={isMob}
+            onOpenDay={onOpenDay}
             onOpenRoundModal={onOpenRoundModal}
             onOpenBulkRound={onOpenBulkRound}
-            onSwitchTab={onSwitchTab}
-          />
-        )}
-
-        {isLead && (
-          <LeadHighBalanceBanner
-            db={db}
-            hiList={leadHi}
-            mode="my"
-            isMob={isMob}
-            onOpenRoundModal={onOpenRoundModal}
+            onBulkDecideAccrual={onBulkDecideAccrual}
             onSwitchTab={onSwitchTab}
           />
         )}
@@ -654,21 +890,21 @@ export function MyAttendanceView({
           )
         )}
 
-        <NoticeBoard
-          notices={db.notices}
-          targetTeamId={myTeamId}
-          isLead={isLead}
-          isMob={isMob}
-          noticeAll={noticeAll}
-          mobNoticeOpen={mobNoticeOpen}
-          onToggleNoticeAll={onToggleNoticeAll}
-          onToggleMobNotice={onToggleMobNotice}
-          onOpenNoticeForm={onOpenNoticeForm}
-          onViewNotice={onViewNotice}
-        />
+        {myTeamNotices.length > 0 && (
+          <NoticeBoard
+            notices={db.notices}
+            targetTeamId={myTeamId}
+            isLead={isLead}
+            isMob={isMob}
+            noticeAll={noticeAll}
+            mobNoticeOpen={mobNoticeOpen}
+            onToggleNoticeAll={onToggleNoticeAll}
+            onToggleMobNotice={onToggleMobNotice}
+            onOpenNoticeForm={onOpenNoticeForm}
+            onViewNotice={onViewNotice}
+          />
+        )}
       </MobileFold>
-
-      <MyProjectStatusCard db={db} actor={actor} today={today} />
 
       <section className="fa-kpi-grid">
         <div className={`fa-kpi-card ${rs.bal > hiHours ? 'warn-hi' : ''}`} style={{ '--kpi-accent': balAccent }}>
@@ -1075,6 +1311,7 @@ export function TeamAttendanceView({
   onOpenBulkRound,
   onOpenNoticeForm,
   onViewNotice,
+  onBulkDecideAccrual,
   onSwitchTab,
 }) {
   const [projFilter, setProjFilter] = useState('all');
@@ -1225,6 +1462,7 @@ export function TeamAttendanceView({
   const filteredMemos = memoTab === 'all' ? memoList : memoList.filter((x) => x.cat === memoTab);
   const teamExp = isLead ? expiringForLead(db, actor, today, activeTeamId) : [];
   const teamHi = isLead ? highBalanceForLead(db, actor, today, activeTeamId) : [];
+  const teamAccruals = isLead ? accrualItemsForLead(db, actor, today, { teamFilter: activeTeamId }) : [];
 
   // Weeks for week mode
   const fd = dow(f);
@@ -1237,26 +1475,20 @@ export function TeamAttendanceView({
 
   return (
     <>
-      <MobileFold mobile={isMob} title={alertTitle(teamExp, teamHi, teamNotices(db.notices, activeTeamId), isLead)}>
+      <MobileFold mobile={isMob} title={alertTitle(teamExp, teamHi, teamNotices(db.notices, activeTeamId), isLead, [], teamAccruals.length)}>
         {isLead && (
-          <LeadExpiryBanner
+          <LeadOverviewCards
             db={db}
+            today={today}
             expList={teamExp}
+            hiList={teamHi}
+            pendingAccruals={teamAccruals}
+            showAccrual
             mode="team"
-            isMob={isMob}
+            onOpenDay={onOpenDay}
             onOpenRoundModal={onOpenRoundModal}
             onOpenBulkRound={onOpenBulkRound}
-            onSwitchTab={onSwitchTab}
-          />
-        )}
-
-        {isLead && (
-          <LeadHighBalanceBanner
-            db={db}
-            hiList={teamHi}
-            mode="team"
-            isMob={isMob}
-            onOpenRoundModal={onOpenRoundModal}
+            onBulkDecideAccrual={onBulkDecideAccrual}
             onSwitchTab={onSwitchTab}
           />
         )}
@@ -1719,23 +1951,16 @@ export function OvertimeView({
         expList.length > 0 && '내 차수 마감 임박', hiList.length > 0 && `내 잔여 ${fh(settingHi)}h 초과`,
       ].filter(Boolean).join(' · ')}>
         {isLead ? (
-          <>
-            <LeadExpiryBanner
-              db={db}
-              expList={expList}
-              mode="ot"
-              isMob={isMob}
-              onOpenRoundModal={onOpenRoundModal}
-              onOpenBulkRound={onOpenBulkRound}
-            />
-            <LeadHighBalanceBanner
-              db={db}
-              hiList={hiList}
-              mode="ot"
-              isMob={isMob}
-              onOpenRoundModal={onOpenRoundModal}
-            />
-          </>
+          <LeadOverviewCards
+            db={db}
+            today={today}
+            expList={expList}
+            hiList={hiList}
+            showAccrual={false}
+            mode="ot"
+            onOpenRoundModal={onOpenRoundModal}
+            onOpenBulkRound={onOpenBulkRound}
+          />
         ) : (
           <>
             {expList.length > 0 && (

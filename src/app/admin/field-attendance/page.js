@@ -1424,6 +1424,7 @@ export default function FieldAttendanceAdminPage() {
                 onWithdrawAdj={handleWithdrawAdj}
                 onOpenNoticeForm={(notice, defaultTeamId) => setModal({ type: 'noticeForm', notice, defaultTeamId })}
                 onViewNotice={(notice) => setModal({ type: 'noticeDetail', notice })}
+                onBulkDecideAccrual={handleBulkDecideAccrual}
                 onSwitchTab={setTab}
               />
             )}
@@ -1454,6 +1455,7 @@ export default function FieldAttendanceAdminPage() {
                 onOpenBulkRound={openBulkRoundModal}
                 onOpenNoticeForm={(notice, defaultTeamId) => setModal({ type: 'noticeForm', notice, defaultTeamId })}
                 onViewNotice={(notice) => setModal({ type: 'noticeDetail', notice })}
+                onBulkDecideAccrual={handleBulkDecideAccrual}
                 onSwitchTab={setTab}
               />
             )}
