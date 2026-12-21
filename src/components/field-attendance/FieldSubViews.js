@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { AlertTriangle, Calendar, CheckCircle2, Clock, Megaphone } from 'lucide-react';
+import { AlertTriangle, Calendar, CheckCircle2, Clock, Megaphone, SlidersHorizontal } from 'lucide-react';
 import {
   WEEKDAY_LABELS,
   accrualItemsForLead,
@@ -1909,10 +1909,37 @@ export function OvertimeView({
   onOpenNewYearReset,
 }) {
   const isLead = actor.role === 'lead' || actor.role === 'admin';
-  const [defMonths, setDefMonths] = useState(db.settings?.defaultRoundMonths || 3);
-  const [warnDays, setWarnDays] = useState(db.settings?.warnDays ?? 20);
-  const [hiHours, setHiHours] = useState(db.settings?.hiHours ?? 20);
-  const [accrualStartDate, setAccrualStartDate] = useState(db.settings?.accrualApprovalStartDate || '2026-12-21');
+  const savedDefMonths = Number(db.settings?.defaultRoundMonths || 3);
+  const savedWarnDays = Number(db.settings?.warnDays ?? 20);
+  const savedHiHours = Number(db.settings?.hiHours ?? 20);
+  const savedAccrualStart = db.settings?.accrualApprovalStartDate || '2026-12-21';
+  const [defMonths, setDefMonths] = useState(savedDefMonths);
+  const [warnDays, setWarnDays] = useState(savedWarnDays);
+  const [hiHours, setHiHours] = useState(savedHiHours);
+  const [accrualStartDate, setAccrualStartDate] = useState(savedAccrualStart);
+  const settingsDirty =
+    Number(defMonths) !== savedDefMonths ||
+    Number(warnDays) !== savedWarnDays ||
+    Number(hiHours) !== savedHiHours ||
+    accrualStartDate !== savedAccrualStart;
+  const resetSettingsDraft = () => {
+    setDefMonths(savedDefMonths);
+    setWarnDays(savedWarnDays);
+    setHiHours(savedHiHours);
+    setAccrualStartDate(savedAccrualStart);
+  };
+  const handleSaveSettings = () => {
+    const nextWarn = Math.min(60, Math.max(1, Number(warnDays) || savedWarnDays));
+    const nextHi = Math.min(100, Math.max(1, Number(hiHours) || savedHiHours));
+    setWarnDays(nextWarn);
+    setHiHours(nextHi);
+    onSaveSettings({
+      defaultRoundMonths: Number(defMonths) || 3,
+      warnDays: nextWarn,
+      hiHours: nextHi,
+      accrualApprovalStartDate: accrualStartDate || savedAccrualStart,
+    });
+  };
   const yesterday = addDays(today, -1);
   const [accrualDate, setAccrualDate] = useState(yesterday);
   const [accrualDrafts, setAccrualDrafts] = useState({});
@@ -2446,8 +2473,8 @@ export function OvertimeView({
             </div>
           </div>
           {isLead && (
-            <div className="fa-ot-tools" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <select className="fa-select" value={otTeam} onChange={(e) => onChangeOtTeam(e.target.value)}>
+            <div className="fa-ot-tools">
+              <select className="fa-select fa-ot-team-select" aria-label="팀 필터" value={otTeam} onChange={(e) => onChangeOtTeam(e.target.value)}>
                 <option value="all">전체 팀</option>
                 {db.teams.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -2455,64 +2482,6 @@ export function OvertimeView({
                   </option>
                 ))}
               </select>
-              <MobileFold mobile={isMob} title="차수·알림 설정">
-                <label className="fa-small fa-subt">
-                  기본 차수{' '}
-                  <select
-                    className="fa-select"
-                    style={{ minHeight: 30, padding: '3px 8px', fontSize: 12 }}
-                    value={defMonths}
-                    onChange={(e) => setDefMonths(Number(e.target.value))}
-                  >
-                    <option value={3}>3개월</option>
-                    <option value={4}>4개월</option>
-                  </select>
-                </label>
-                <label className="fa-small fa-subt">
-                  경고{' '}
-                  <input
-                    type="number"
-                    className="fa-input"
-                    style={{ width: 60, display: 'inline-block' }}
-                    min={1}
-                    max={60}
-                    value={warnDays}
-                    onChange={(e) => setWarnDays(Number(e.target.value))}
-                  />
-                  일 전
-                </label>
-                <label className="fa-small fa-subt">
-                  알림{' '}
-                  <input
-                    type="number"
-                    className="fa-input"
-                    style={{ width: 66, display: 'inline-block' }}
-                    min={1}
-                    max={100}
-                    step={0.5}
-                    value={hiHours}
-                    onChange={(e) => setHiHours(Number(e.target.value))}
-                  />
-                  h↑
-                </label>
-                <label className="fa-small fa-subt">
-                  발생 승인일{' '}
-                  <input
-                    type="date"
-                    className="fa-input"
-                    style={{ width: 134, display: 'inline-block' }}
-                    value={accrualStartDate}
-                    onChange={(e) => e.target.value && setAccrualStartDate(e.target.value)}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="fa-btn sm"
-                  onClick={() => onSaveSettings({ defaultRoundMonths: defMonths, warnDays, hiHours, accrualApprovalStartDate: accrualStartDate })}
-                >
-                  기준 저장
-                </button>
-              </MobileFold>
               <button type="button" className="fa-btn sm" onClick={() => onOpenNewYearReset?.()}>
                 {isMob ? '27년 1/1 일괄 예약' : '27년 1/1 1차 일괄 예약'}
               </button>
@@ -2522,6 +2491,98 @@ export function OvertimeView({
             </div>
           )}
         </div>
+
+        {isLead && (
+          <MobileFold mobile={isMob} title={settingsDirty ? '운영 기준 설정 (변경됨 · 저장 필요)' : '운영 기준 설정 (차수·알림·승인일)'}>
+            <div className="fa-ot-settings-bar">
+              <div className="fa-ot-settings-head">
+                <div className="fa-ot-settings-title">
+                  <SlidersHorizontal size={14} />
+                  <span>공통 운영 기준</span>
+                  <span className="fa-small fa-mute">전체 팀 공통 적용</span>
+                  {settingsDirty && <span className="fa-badge amber">변경됨</span>}
+                </div>
+                <div className="fa-ot-settings-actions">
+                  {settingsDirty && (
+                    <button type="button" className="fa-btn sm" onClick={resetSettingsDraft}>
+                      되돌리기
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`fa-btn sm ${settingsDirty ? 'primary' : ''}`}
+                    onClick={handleSaveSettings}
+                  >
+                    기준 저장
+                  </button>
+                </div>
+              </div>
+              <div className="fa-ot-settings-grid">
+                <div className="fa-setting-item">
+                  <div className="fa-setting-label">차수 예약 기본 기간</div>
+                  <div className="fa-setting-control">
+                    <select
+                      className="fa-select"
+                      value={defMonths}
+                      onChange={(e) => setDefMonths(Number(e.target.value))}
+                    >
+                      <option value={3}>3개월 (기본)</option>
+                      <option value={4}>4개월 (권장)</option>
+                    </select>
+                  </div>
+                  <div className="fa-setting-desc">새 차수를 예약할 때 기본으로 선택</div>
+                </div>
+
+                <div className="fa-setting-item">
+                  <div className="fa-setting-label">차수 마감 경고</div>
+                  <div className="fa-setting-control">
+                    <span>종료</span>
+                    <input
+                      type="number"
+                      className="fa-input fa-setting-num"
+                      min={1}
+                      max={60}
+                      value={warnDays}
+                      onChange={(e) => setWarnDays(e.target.value === '' ? '' : Number(e.target.value))}
+                    />
+                    <span>일 전부터</span>
+                  </div>
+                  <div className="fa-setting-desc">빨간 D-day 배지 · 마감 임박 알림 기준</div>
+                </div>
+
+                <div className="fa-setting-item">
+                  <div className="fa-setting-label">잔여 시간 초과 알림</div>
+                  <div className="fa-setting-control">
+                    <input
+                      type="number"
+                      className="fa-input fa-setting-num"
+                      min={1}
+                      max={100}
+                      step={0.5}
+                      value={hiHours}
+                      onChange={(e) => setHiHours(e.target.value === '' ? '' : Number(e.target.value))}
+                    />
+                    <span>시간 초과 시</span>
+                  </div>
+                  <div className="fa-setting-desc">잔여 노란색 강조 · 상단 사용 권장 안내</div>
+                </div>
+
+                <div className="fa-setting-item">
+                  <div className="fa-setting-label">발생 시간 승인제 시작일</div>
+                  <div className="fa-setting-control">
+                    <input
+                      type="date"
+                      className="fa-input fa-setting-date"
+                      value={accrualStartDate}
+                      onChange={(e) => e.target.value && setAccrualStartDate(e.target.value)}
+                    />
+                  </div>
+                  <div className="fa-setting-desc">이 날짜부터 팀장 승인 후 적립 반영</div>
+                </div>
+              </div>
+            </div>
+          </MobileFold>
+        )}
 
         <div className="fa-table-wrap m-card-wrap">
           <table className="fa-table m-cards">
