@@ -6,7 +6,6 @@ import { canViewOvertimeMenu, canViewManualApprovalMenu, isExecutivePosition } f
 import {
   LayoutDashboard,
   CalendarDays,
-  Calendar,
   Users,
   MoreHorizontal,
   X,
@@ -20,14 +19,15 @@ import {
 
 const MOBILE_PRIMARY_TABS = [
   { key: 'DASHBOARD', label: '대시보드', icon: LayoutDashboard, href: '/?tab=DASHBOARD' },
-  { key: 'MONTHLY', label: '근태보고', icon: CalendarDays, href: '/?tab=MONTHLY', leaderOnly: true },
-  { key: 'TRACKER', label: '트래커', icon: Calendar, href: '/?tab=TRACKER' },
+  { key: 'LEAVES', label: '연차', icon: CalendarDays, href: '/?tab=LEAVES' },
+  { key: 'FIELD_ATTENDANCE', label: '근태조정', icon: Clock, href: '/admin/field-attendance' },
   { key: 'MORE', label: '더보기', icon: MoreHorizontal, href: null },
 ];
 
 const MOBILE_MORE_ITEMS = [
   { key: 'LEAVES', label: '연차 현황', icon: CalendarDays, href: '/?tab=LEAVES', category: '일반' },
   { key: 'FIELD_ATTENDANCE', label: '외부사업 근태·조정', icon: Clock, href: '/admin/field-attendance', category: '일반' },
+  { key: 'MONTHLY', label: '월간 근태보고', icon: CalendarDays, href: '/?tab=MONTHLY', category: '부서', leaderOnly: true },
   { key: 'TEAM_TAXI_AUDIT', label: '팀원 택시 소명 내역', icon: CarTaxiFront, href: '/team/taxi-audit', category: '부서', leaderOnly: true },
   { key: 'TEAM_TAXI_REPORT', label: '카카오T 이용 분석', icon: CarTaxiFront, href: '/team/taxi-report', category: '부서', leaderOnly: true },
   { key: 'ATTENDANCE_RECORDS', label: '출입기록 조회 및 조정', icon: Clock, href: '/attendance-records', category: '부서', leaderOnly: true },
@@ -51,20 +51,10 @@ export default function MobileBottomNav({
   const [moreOpen, setMoreOpen] = useState(false);
   const canSeeLeader = isAdmin || isLeader || isExecutivePosition(profile?.position);
 
-  const visiblePrimary = MOBILE_PRIMARY_TABS.filter((tab) => {
+  const primaryTabs = MOBILE_PRIMARY_TABS.filter((tab) => {
     if (tab.leaderOnly && !canSeeLeader) return false;
     return true;
   });
-
-  // If leader items are filtered out, we have fewer tabs. Fill in LEAVES for non-leaders
-  const primaryTabs = visiblePrimary.length < 4
-    ? [
-        { key: 'DASHBOARD', label: '대시보드', icon: LayoutDashboard, href: '/?tab=DASHBOARD' },
-        { key: 'TRACKER', label: '트래커', icon: Calendar, href: '/?tab=TRACKER' },
-        { key: 'LEAVES', label: '연차', icon: CalendarDays, href: '/?tab=LEAVES' },
-        { key: 'MORE', label: '더보기', icon: MoreHorizontal, href: null },
-      ]
-    : visiblePrimary;
 
   const visibleMore = MOBILE_MORE_ITEMS.filter((item) => {
     if (item.adminOnly && !isAdmin) return false;
@@ -169,7 +159,7 @@ export default function MobileBottomNav({
           const Icon = tab.icon;
           const isActive = tab.key === 'MORE'
             ? moreOpen
-            : activeTab === tab.key || (tab.key === 'TRACKER' && activeTab === 'MY_PORTAL');
+            : activeTab === tab.key;
           return (
             <button
               key={tab.key}

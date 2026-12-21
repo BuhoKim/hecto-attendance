@@ -111,6 +111,12 @@ test('sidebarConfig and MobileBottomNav expose field-attendance in general menu'
   const mobileNavSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/MobileBottomNav.js'), 'utf8');
   assert.match(sidebarSrc, /const GENERAL_ITEMS = \[[\s\S]*\/admin\/field-attendance[\s\S]*category: '일반'/);
   assert.doesNotMatch(sidebarSrc, /const ADMIN_ITEMS = \[[^\]]*\/admin\/field-attendance/);
+  assert.doesNotMatch(sidebarSrc, /label:\s*'근무 트래커'/);
   assert.match(mobileNavSrc, /key: 'FIELD_ATTENDANCE'[^\n]*href: '\/admin\/field-attendance', category: '일반'/);
   assert.doesNotMatch(mobileNavSrc, /FIELD_ATTENDANCE[^\n]*adminOnly:\s*true/);
+  assert.match(
+    mobileNavSrc,
+    /const MOBILE_PRIMARY_TABS = \[[\s\S]*key: 'DASHBOARD'[\s\S]*key: 'LEAVES'[\s\S]*key: 'FIELD_ATTENDANCE'[\s\S]*key: 'MORE'[\s\S]*\];/
+  );
+  assert.doesNotMatch(mobileNavSrc, /key:\s*'TRACKER'/);
 });

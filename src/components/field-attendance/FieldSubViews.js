@@ -1005,15 +1005,17 @@ export function MyAttendanceView({
       <section className="fa-card">
         <div className="fa-card-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <button type="button" className="fa-btn sm" aria-label="이전 달" onClick={() => onShiftMonth(-1)}>
-              ◀
-            </button>
-            <h2 style={{ fontSize: 17, fontWeight: 800, minWidth: 110, textAlign: 'center' }}>
-              {y}년 {m}월
-            </h2>
-            <button type="button" className="fa-btn sm" aria-label="다음 달" onClick={() => onShiftMonth(1)}>
-              ▶
-            </button>
+            <div className="fa-month-nav">
+              <button type="button" className="fa-btn sm" aria-label="이전 달" onClick={() => onShiftMonth(-1)}>
+                ◀
+              </button>
+              <h2 style={{ fontSize: 17, fontWeight: 800, minWidth: 110, textAlign: 'center' }}>
+                {y}년 {m}월
+              </h2>
+              <button type="button" className="fa-btn sm" aria-label="다음 달" onClick={() => onShiftMonth(1)}>
+                ▶
+              </button>
+            </div>
             <MobileFold mobile={isMob} title="달력 범례">
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                 <span className="fa-badge cyan">휴가</span>
@@ -1510,59 +1512,65 @@ export function TeamAttendanceView({
       </MobileFold>
 
       <div className="fa-card">
-        <div className="fa-card-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <select className="fa-select" value={activeTeamId} onChange={(e) => onChangeTeam(e.target.value)}>
-              {db.teams.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-            <select
-              className="fa-select"
-              aria-label="프로젝트 필터"
-              value={projFilter}
-              onChange={(e) => setProjFilter(e.target.value)}
-            >
-              <option value="all">전체 프로젝트</option>
-              {(db.projects || []).filter((p) => p.active).map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-              <option value="__none__">프로젝트 미배정</option>
-            </select>
-            <button type="button" className="fa-btn sm" aria-label="이전 달" onClick={() => onShiftMonth(-1)}>
-              ◀
-            </button>
-            <b style={{ fontSize: 16, minWidth: 98, textAlign: 'center' }}>
-              {y}년 {m}월
-            </b>
-            <button type="button" className="fa-btn sm" aria-label="다음 달" onClick={() => onShiftMonth(1)}>
-              ▶
-            </button>
-            <div className="fa-filter-tabs" style={{ padding: 3 }}>
-              <button
-                type="button"
-                className={`fa-filter-tab ${teamMode === 'day' ? 'active' : ''}`}
-                style={{ padding: '5px 11px', fontSize: 12 }}
-                onClick={() => onChangeTeamMode('day')}
+        <div className="fa-card-header fa-team-header">
+          <div className="fa-team-controls">
+            <div className="fa-team-filters">
+              <select className="fa-select" value={activeTeamId} onChange={(e) => onChangeTeam(e.target.value)}>
+                {db.teams.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="fa-select"
+                aria-label="프로젝트 필터"
+                value={projFilter}
+                onChange={(e) => setProjFilter(e.target.value)}
               >
-                일별
-              </button>
-              <button
-                type="button"
-                className={`fa-filter-tab ${teamMode === 'week' ? 'active' : ''}`}
-                style={{ padding: '5px 11px', fontSize: 12 }}
-                onClick={() => onChangeTeamMode('week')}
-              >
-                주차별 (52h)
-              </button>
+                <option value="all">전체 프로젝트</option>
+                {(db.projects || []).filter((p) => p.active).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+                <option value="__none__">프로젝트 미배정</option>
+              </select>
+            </div>
+            <div className="fa-team-nav-row">
+              <div className="fa-month-nav">
+                <button type="button" className="fa-btn sm" aria-label="이전 달" onClick={() => onShiftMonth(-1)}>
+                  ◀
+                </button>
+                <b className="fa-month-label">
+                  {y}년 {m}월
+                </b>
+                <button type="button" className="fa-btn sm" aria-label="다음 달" onClick={() => onShiftMonth(1)}>
+                  ▶
+                </button>
+              </div>
+              <div className="fa-filter-tabs fa-team-mode-tabs" style={{ padding: 3 }}>
+                <button
+                  type="button"
+                  className={`fa-filter-tab ${teamMode === 'day' ? 'active' : ''}`}
+                  style={{ padding: '5px 11px', fontSize: 12 }}
+                  onClick={() => onChangeTeamMode('day')}
+                >
+                  일별
+                </button>
+                <button
+                  type="button"
+                  className={`fa-filter-tab ${teamMode === 'week' ? 'active' : ''}`}
+                  style={{ padding: '5px 11px', fontSize: 12 }}
+                  onClick={() => onChangeTeamMode('week')}
+                >
+                  주차별 (52h)
+                </button>
+              </div>
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span className="fa-small fa-subt">{isMob ? '날짜를 눌러 상세 보기' : '발생(+) · 사용(-) · 휴가 위주 · 주황 모서리 마우스오버 시 사유·메모 표시'}</span>
+          <div className="fa-team-meta">
+            <span className="fa-small fa-subt fa-team-hint">{isMob ? '날짜를 눌러 상세 보기' : '발생(+) · 사용(-) · 휴가 위주 · 주황 모서리 마우스오버 시 사유·메모 표시'}</span>
             {isLead && (
               <button type="button" className="fa-btn primary sm" onClick={() => onOpenTeamDay(today)}>
                 + 팀 일정 등록

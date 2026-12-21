@@ -1,7 +1,6 @@
 import {
   LayoutDashboard,
   CalendarDays,
-  Calendar,
   Users,
   CheckCircle,
   Download,
@@ -16,7 +15,6 @@ import { canViewOvertimeMenu, canViewManualApprovalMenu, isExecutivePosition } f
 
 const GENERAL_ITEMS = [
   { href: '/?tab=DASHBOARD', label: '대시보드', icon: LayoutDashboard, iconStyle: { color: 'var(--blue)' }, category: '일반' },
-  { href: '/?tab=TRACKER', label: '근무 트래커', icon: Calendar, iconStyle: { color: 'var(--green)' }, category: '일반' },
   { href: '/?tab=LEAVES', label: '연차 현황', icon: CalendarDays, iconStyle: { color: 'var(--purple)' }, category: '일반' },
   { href: '/admin/field-attendance', label: '외부사업 근태·조정', icon: Clock, iconStyle: { color: 'var(--cyan)' }, activeHref: '/admin/field-attendance', category: '일반' },
 ];

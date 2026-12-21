@@ -1600,6 +1600,98 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
   .fa-shell .fa-toolbar:not(:has(> .fa-db-pill)):has(> .fa-toolbar-actions > .fa-local-refresh:only-child) { display: none; }
 }
 
+.fa-month-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.fa-month-label {
+  font-size: 16px;
+  min-width: 92px;
+  text-align: center;
+}
+
+.fa-team-controls,
+.fa-team-filters,
+.fa-team-nav-row,
+.fa-team-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fa-shell.is-mobile .fa-team-header {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.fa-shell.is-mobile .fa-team-controls {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.fa-shell.is-mobile .fa-team-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.fa-shell.is-mobile .fa-team-filters .fa-select {
+  width: 100%;
+}
+
+.fa-shell.is-mobile .fa-team-nav-row {
+  width: 100%;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.fa-shell.is-mobile .fa-month-nav {
+  gap: 4px;
+}
+
+.fa-shell.is-mobile .fa-month-nav .fa-btn.sm {
+  min-height: 36px !important;
+  min-width: 34px;
+  padding: 0 8px;
+}
+
+.fa-shell.is-mobile .fa-month-label {
+  font-size: 14.5px;
+  min-width: 82px;
+}
+
+.fa-shell.is-mobile .fa-team-mode-tabs {
+  flex-shrink: 0;
+}
+
+.fa-shell.is-mobile .fa-team-mode-tabs .fa-filter-tab {
+  min-height: 30px;
+  padding: 5px 9px !important;
+  font-size: 12px !important;
+  white-space: nowrap;
+}
+
+.fa-shell.is-mobile .fa-team-meta {
+  width: 100%;
+  justify-content: space-between;
+}
+
+.fa-shell.is-mobile .fa-team-meta .fa-team-hint {
+  flex: 1 1 100%;
+}
+
+.fa-shell.is-mobile .fa-team-meta .fa-btn {
+  flex: 1 1 auto;
+}
+
 .fa-top-strip {
   background: var(--bg-card);
   border: 1px solid var(--border);
