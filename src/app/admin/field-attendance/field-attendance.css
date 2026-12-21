@@ -494,6 +494,14 @@ table.fa-table {
   border-spacing: 0;
 }
 
+table.fa-table thead tr,
+.fa-team-grid thead tr {
+  position: static;
+  top: auto;
+  z-index: auto;
+  background: transparent;
+}
+
 table.fa-table thead th {
   position: sticky;
   top: 0;
@@ -656,7 +664,7 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
 .fa-team-grid thead th {
   position: sticky;
   top: 0;
-  z-index: 3;
+  z-index: 5;
   background: var(--bg-card-2);
   height: 42px;
   color: var(--text-2);
@@ -675,7 +683,7 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
   padding: 6px 10px;
 }
 
-.fa-team-grid thead .nm { z-index: 6; background: var(--bg-card-2); }
+.fa-team-grid thead .nm { z-index: 7; background: var(--bg-card-2); }
 .fa-team-grid td.off { background: rgba(91, 136, 214, 0.03); }
 .fa-team-grid td.holiday { background: rgba(208, 107, 107, 0.05); }
 .fa-team-grid td.na { background: repeating-linear-gradient(135deg, var(--bg-overlay-sm) 0 4px, transparent 4px 8px); }
@@ -758,21 +766,27 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
 .fa-team-grid thead tr.lane td {
   position: sticky;
   top: 42px;
-  z-index: 3;
+  z-index: 5;
   background: var(--bg-card);
   height: 40px;
   padding: 0;
   border-bottom: 2px solid var(--border-hover);
 }
 .fa-team-grid thead tr.lane th.nm {
-  z-index: 6;
+  z-index: 7;
   background: var(--bg-card);
   padding: 4px 10px;
   font-size: 12.5px;
   color: var(--text-2);
 }
-.fa-team-grid thead tr.lane td.off { background: rgba(91, 136, 214, 0.03); }
-.fa-team-grid thead tr.lane td.holiday { background: rgba(208, 107, 107, 0.05); }
+.fa-team-grid thead tr.lane td.off {
+  background-color: var(--bg-card);
+  background-image: linear-gradient(rgba(91, 136, 214, 0.05), rgba(91, 136, 214, 0.05));
+}
+.fa-team-grid thead tr.lane td.holiday {
+  background-color: var(--bg-card);
+  background-image: linear-gradient(rgba(208, 107, 107, 0.07), rgba(208, 107, 107, 0.07));
+}
 .fa-team-grid thead tr.lane td.ed { cursor: pointer; }
 .fa-team-grid thead tr.lane td.ed:hover { background: rgba(201, 150, 75, 0.12); }
 
@@ -1175,6 +1189,8 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
 .fa-shell.is-mobile .fa-team-layout.with-memo { grid-template-columns: minmax(0, 1fr); }
 .fa-shell.is-mobile .fa-team-grid .nm { min-width: 112px; max-width: 112px; width: 112px; padding: 5px 6px; font-size: 11px; }
 .fa-shell.is-mobile .fa-team-grid th, .fa-shell.is-mobile .fa-team-grid td { min-width: 44px; height: 44px; font-size: 11px; }
+.fa-shell.is-mobile .fa-team-grid thead tr.lane th,
+.fa-shell.is-mobile .fa-team-grid thead tr.lane td { top: 44px; height: 38px; }
 .fa-shell.is-mobile .fa-team-grid.is-week th.nm { min-width: 128px; max-width: 128px; width: 128px; padding: 8px; }
 .fa-shell.is-mobile .fa-team-grid.is-week tbody th, .fa-shell.is-mobile .fa-team-grid.is-week tbody td { height: 74px; padding: 8px 6px; }
 .fa-shell.is-mobile .fa-adm-subtabs { display: flex; flex-wrap: nowrap; overflow-x: auto; max-width: 100%; }
