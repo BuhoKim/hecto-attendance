@@ -10,6 +10,7 @@ import {
   expiringForLead,
   formatAdjReasonWithRange,
   highBalanceForLead,
+  mergeFieldAndBaseRounds,
   nextRound,
   parseAdjReason,
   roundStatsForMember,
@@ -268,4 +269,27 @@ test('time-box slot builder, summarizer, reason parser, and shortfall suggestion
   // Shortfall suggestion for early leave (10:00 in, 17:05 out -> 2.0h PM)
   const pmSug = suggestShortfallSlotStarts({ sch, effIn: '10:00', effOut: '17:05', shortfall: 2.0 });
   assert.deepEqual(pmSug, [1020, 1050, 1080, 1110]);
+});
+
+test('mergeFieldAndBaseRounds preserves active/past 2026 round when only future 2027-01-01 round exists in sa_field_rounds', () => {
+  const baseRound = { no: 1, start: '2026-02-25', end: '2026-07-26', auto: false, editedBy: '기존 설정' };
+  const future2027 = [{ no: 1, start: '2027-01-01', end: '2027-04-30', auto: false, editedBy: '최고관리자' }];
+  const merged = mergeFieldAndBaseRounds({
+    fieldRounds: future2027,
+    baseRound,
+    defaultRound: { no: 1, start: '2026-10-01', end: '2026-12-31', auto: true },
+    today: '2026-12-21',
+  });
+  assert.equal(merged.length, 2);
+  assert.equal(curRound({ u1: merged }, 'u1', '2026-12-21').end, '2026-07-26');
+  assert.equal(nextRound({ u1: merged }, 'u1', '2026-12-21').start, '2027-01-01');
+
+  // Caps overlapping baseline round at day before future round start
+  const overlapMerged = mergeFieldAndBaseRounds({
+    fieldRounds: future2027,
+    baseRound: { no: 1, start: '2026-10-01', end: '2027-01-15', auto: false },
+    today: '2026-12-21',
+  });
+  assert.equal(overlapMerged[0].end, '2026-12-31');
+  assert.equal(overlapMerged[1].start, '2027-01-01');
 });

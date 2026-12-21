@@ -41,6 +41,7 @@ import {
   addDays,
   addMonths,
   formatAdjReasonWithRange,
+  mergeFieldAndBaseRounds,
   normalizeTeamKey,
   parseAdjReason,
 } from './fieldAttendanceEngine';
@@ -939,23 +940,23 @@ export async function loadFieldAttendancePayload(
   rawExternalEmps.forEach((emp) => {
     const empNo = String(emp.emp_no).trim();
     const empKey = normalizeEmpNoKey(empNo);
-    const fRounds = fieldRoundsByEmp.get(empKey);
+    const fRounds = fieldRoundsByEmp.get(empKey) || [];
     const bRound = baseRoundMap.get(empKey);
-    if (fRounds && fRounds.length > 0) {
-      rounds[empNo] = fRounds;
-    } else if (bRound) {
-      rounds[empNo] = [
-        {
+    const baseMapped = bRound
+      ? {
           no: parseRoundNo(bRound.round_name),
           start: String(bRound.start_date).slice(0, 10),
           end: String(bRound.end_date).slice(0, 10),
           auto: false,
           editedBy: '기존 설정',
-        },
-      ];
-    } else {
-      rounds[empNo] = [getDefaultRoundForToday(today)];
-    }
+        }
+      : null;
+    rounds[empNo] = mergeFieldAndBaseRounds({
+      fieldRounds: fRounds,
+      baseRound: baseMapped,
+      defaultRound: getDefaultRoundForToday(today),
+      today,
+    });
   });
 
   // Determine active round months; on initial scope='month', only fetch selectedMonth first
@@ -1432,7 +1433,9 @@ async function runFieldAttendanceAction(session, body) {
   }
 
   if (action === 'bulk_reset_rounds') {
-    const empNos = Array.isArray(p.empNos) ? p.empNos.map((x) => String(x).trim()).filter(Boolean) : [];
+    const empNos = Array.from(
+      new Set((Array.isArray(p.empNos) ? p.empNos : []).map((x) => String(x).trim()).filter(Boolean))
+    );
     const startDate = String(p.startDate || '2027-01-01').slice(0, 10);
     const endDate = String(p.endDate || '2027-03-31').slice(0, 10);
     const roundNo = Number(p.roundNo || 1);

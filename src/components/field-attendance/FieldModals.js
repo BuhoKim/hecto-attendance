@@ -1299,6 +1299,7 @@ export function BulkRoundModal({ db, candidates, preIds, today, onClose, onConfi
     return new Set(base.length ? base : candidates.map((c) => c.m.id));
   });
   const [busy, setBusy] = useState(false);
+  const [errMsg, setErrMsg] = useState('');
 
   const toggleAll = (checked) => {
     setSelected(checked ? new Set(candidates.map((c) => c.m.id)) : new Set());
@@ -1380,9 +1381,14 @@ export function BulkRoundModal({ db, candidates, preIds, today, onClose, onConfi
           </tbody>
         </table>
       </div>
+      {errMsg && (
+        <div className="fa-red-banner" style={{ marginTop: 10 }}>
+          <span>{errMsg}</span>
+        </div>
+      )}
       <footer>
         <span className="fa-sp" />
-        <button type="button" className="fa-btn" onClick={onClose}>
+        <button type="button" className="fa-btn" disabled={busy} onClick={onClose}>
           취소
         </button>
         <button
@@ -1390,15 +1396,18 @@ export function BulkRoundModal({ db, candidates, preIds, today, onClose, onConfi
           className="fa-btn primary"
           disabled={busy || selected.size === 0}
           onClick={async () => {
+            setErrMsg('');
             setBusy(true);
             try {
               await onConfirm(Array.from(selected), months);
+            } catch (err) {
+              setErrMsg(err?.message || '일괄 예약 저장에 실패했습니다.');
             } finally {
               setBusy(false);
             }
           }}
         >
-          선택 인원 다음 차수 일괄 예약 ({selected.size}명)
+          {busy ? '일괄 예약 처리 중...' : `선택 인원 다음 차수 일괄 예약 (${selected.size}명)`}
         </button>
       </footer>
     </ModalWrap>
@@ -1412,6 +1421,7 @@ export function NewYearResetModal({ db, members, today, onClose, onConfirm }) {
   const [endDate, setEndDate] = useState(() => addDays(addMonths('2027-01-01', defMo), -1));
   const [selected, setSelected] = useState(() => new Set(members.map((m) => m.id)));
   const [busy, setBusy] = useState(false);
+  const [errMsg, setErrMsg] = useState('');
 
   const handleRangeChange = (nextStart, nextMo) => {
     setStartDate(nextStart);
@@ -1472,6 +1482,7 @@ export function NewYearResetModal({ db, members, today, onClose, onConfirm }) {
               const r = curRound(db.rounds, m.id, today);
               const st = r ? roundStatsForMember(db, m, r, today) : { bal: 0 };
               const seg = segAt(m, today);
+              const alreadyReserved = (db.rounds[m.id] || []).find((x) => x.start === startDate);
               return (
                 <tr key={m.id}>
                   <td data-label="선택">
@@ -1495,6 +1506,11 @@ export function NewYearResetModal({ db, members, today, onClose, onConfirm }) {
                   </td>
                   <td className="fa-nw" data-label="예약">
                     <span className="fa-badge purple">1차</span> {startDate} ~ {endDate}
+                    {alreadyReserved && (
+                      <span className="fa-badge green" style={{ marginLeft: 5, fontSize: 10 }}>
+                        기예약 (~{alreadyReserved.end})
+                      </span>
+                    )}
                   </td>
                 </tr>
               );
@@ -1502,9 +1518,14 @@ export function NewYearResetModal({ db, members, today, onClose, onConfirm }) {
           </tbody>
         </table>
       </div>
+      {errMsg && (
+        <div className="fa-red-banner" style={{ marginTop: 10 }}>
+          <span>{errMsg}</span>
+        </div>
+      )}
       <footer>
         <span className="fa-sp" />
-        <button type="button" className="fa-btn" onClick={onClose}>
+        <button type="button" className="fa-btn" disabled={busy} onClick={onClose}>
           취소
         </button>
         <button
@@ -1512,15 +1533,18 @@ export function NewYearResetModal({ db, members, today, onClose, onConfirm }) {
           className="fa-btn primary"
           disabled={busy || selected.size === 0 || !startDate || !endDate || endDate < startDate}
           onClick={async () => {
+            setErrMsg('');
             setBusy(true);
             try {
               await onConfirm(Array.from(selected), startDate, endDate);
+            } catch (err) {
+              setErrMsg(err?.message || '일괄 예약 저장에 실패했습니다.');
             } finally {
               setBusy(false);
             }
           }}
         >
-          {selected.size}명 1차 일괄 예약 ({startDate})
+          {busy ? '일괄 예약 처리 중...' : `${selected.size}명 1차 일괄 예약 (${startDate})`}
         </button>
       </footer>
     </ModalWrap>

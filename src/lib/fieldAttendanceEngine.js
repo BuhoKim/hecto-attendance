@@ -206,6 +206,25 @@ export const roundStatus = (r, today) => {
 export const sortedRounds = (roundsByEmp, empId) =>
   (roundsByEmp?.[empId] || []).slice().sort((a, b) => String(a.start || '').localeCompare(String(b.start || '')));
 
+/**
+ * Preserves the baseline current/past round when sa_field_rounds only holds future reserved rounds.
+ */
+export function mergeFieldAndBaseRounds({ fieldRounds = [], baseRound = null, defaultRound = null, today }) {
+  const fList = (fieldRounds || []).slice().sort((a, b) => String(a.start || '').localeCompare(String(b.start || '')));
+  if (fList.some((r) => String(r.start || '') <= today)) {
+    return fList;
+  }
+  const fallback = baseRound ? { ...baseRound } : defaultRound ? { ...defaultRound } : null;
+  if (!fallback) return fList;
+
+  const firstFuture = fList.find((r) => String(r.start || '') > today);
+  if (firstFuture && fallback.end >= firstFuture.start) {
+    fallback.end = addDays(firstFuture.start, -1);
+  }
+  if (fallback.start > fallback.end) return fList;
+  return [fallback, ...fList];
+}
+
 export const curRound = (roundsByEmp, empId, today) => {
   const list = sortedRounds(roundsByEmp, empId);
   return (

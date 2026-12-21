@@ -809,13 +809,14 @@ export default function FieldAttendanceAdminPage() {
   };
 
   const handleBulkNewYearReset = async (empNos, startDate, endDate) => {
+    const uniqEmpNos = Array.from(new Set((empNos || []).map((x) => String(x).trim()).filter(Boolean)));
     await postAction(
       'bulk_reset_rounds',
-      { empNos, startDate, endDate, roundNo: 1 },
+      { empNos: uniqEmpNos, startDate, endDate, roundNo: 1 },
       (ov) => {
         ov.rounds = ov.rounds || {};
         const prevEnd = addDays(startDate, -1);
-        empNos.forEach((empNo) => {
+        uniqEmpNos.forEach((empNo) => {
           const base = (ov.rounds[empNo] || db.rounds[empNo] || [])
             .filter((r) => r.start < startDate)
             .map((r) => (r.end >= startDate ? { ...r, end: prevEnd } : { ...r }));
@@ -825,7 +826,7 @@ export default function FieldAttendanceAdminPage() {
       }
     );
     setModal(null);
-    notify(`${empNos.length}명의 ${startDate} 1차 예약을 완료했어요`);
+    notify(`${uniqEmpNos.length}명의 ${startDate} 1차 예약을 완료했어요`);
   };
 
   const handleSaveManualAdj = async (member, roundStart, roundNo, hours, reason) => {
