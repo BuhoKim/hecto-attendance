@@ -584,8 +584,11 @@ export function DayDetailModal({
                       const prevSl = idx > 0 ? workSlots[idx - 1] : null;
                       const isBlockStart = isSel && (!prevSl || !activeSlotMap.has(prevSl.startMin));
                       const nextSl = idx + 1 < workSlots.length ? workSlots[idx + 1] : null;
+                      const isBlockEnd = isSel && (!nextSl || !activeSlotMap.has(nextSl.startMin));
                       const isHourEnd = nextSl && nextSl.hour !== sl.hour;
                       const isHovered = hoverSlotStart === sl.startMin;
+                      const pillAlignClass =
+                        idx <= 1 ? 'pill-left' : idx >= workSlots.length - 2 ? 'pill-right' : '';
 
                       return (
                         <button
@@ -602,6 +605,7 @@ export function DayDetailModal({
                             covered?.kind === 'adj' ? 'is-covered-adj' : '',
                             isSel ? 'is-selected' : '',
                             isBlockStart ? 'is-block-start' : '',
+                            isBlockEnd ? 'is-block-end' : '',
                           ]
                             .filter(Boolean)
                             .join(' ')}
@@ -632,7 +636,7 @@ export function DayDetailModal({
                         >
                           {sl.isLunch ? '점심' : covered ? covered.label : null}
                           {isHovered && (
-                            <span className="fa-slot-pill">
+                            <span className={`fa-slot-pill ${pillAlignClass}`}>
                               {sl.label}
                               {sl.isLunch ? ' (점심)' : covered ? ` (${covered.label})` : ''}
                             </span>
