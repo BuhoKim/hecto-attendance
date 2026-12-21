@@ -1519,8 +1519,11 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
 .fa-ot-tools .fa-fold-body label { display: flex; gap: 8px; align-items: center; }
 .fa-ot-tools .fa-fold-body :is(select, input) { margin-left: auto; }
 .fa-shell.is-mobile .fa-ot-tools button { white-space: normal; word-break: keep-all; padding-inline: 4px; }
-:is(.fa-shell, .fa-dialogs).is-mobile :is(.fa-select, .fa-input, .fa-btn, .fa-approve-btn, .fa-reject-btn) {
+.fa-shell.is-mobile :is(.fa-select, .fa-input, .fa-btn, .fa-approve-btn, .fa-reject-btn) {
   min-height: 44px !important; max-width: 100%;
+}
+.fa-dialogs.is-mobile :is(.fa-select, .fa-input, .fa-btn, .fa-approve-btn, .fa-reject-btn) {
+  max-width: 100%;
 }
 :is(.fa-shell, .fa-dialogs).is-mobile table.m-cards { display: block; min-width: 0; }
 :is(.fa-shell, .fa-dialogs).is-mobile table.m-cards td > * { max-width: 100%; }
@@ -1530,34 +1533,53 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
 }
 .fa-dialogs.is-mobile .fa-modal {
   width: min(100%, 540px); min-width: 0; max-height: calc(100dvh - max(10px, env(safe-area-inset-top)));
-  padding: 16px 12px calc(14px + env(safe-area-inset-bottom)); overscroll-behavior: contain;
-  border-radius: 20px 20px 0 0; overflow-wrap: anywhere; word-break: keep-all;
+  padding: 13px 11px calc(12px + env(safe-area-inset-bottom)); overscroll-behavior: contain;
+  border-radius: 18px 18px 0 0; overflow-wrap: anywhere; word-break: keep-all;
 }
-.fa-dialogs.is-mobile .fa-modal-box { padding: 12px 10px; }
-.fa-dialogs.is-mobile .fa-modal-box h4 { flex-wrap: wrap; }
-.fa-dialogs.is-mobile .fa-field-row > .fa-label { min-width: 0 !important; flex: 1 1 165px !important; }
-.fa-dialogs.is-mobile :is(.fa-input, .fa-select) { min-width: 0; width: 100% !important; font-size: 16px; }
+.fa-dialogs.is-mobile .fa-modal h3 { font-size: 15px; margin-bottom: 2px; }
+.fa-dialogs.is-mobile .fa-modal-box { padding: 9px 10px; margin-top: 8px; border-radius: 12px; }
+.fa-dialogs.is-mobile .fa-modal-box h4 { flex-wrap: wrap; font-size: 12px; margin-bottom: 6px; gap: 5px; }
+.fa-dialogs.is-mobile .fa-caps-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.fa-dialogs.is-mobile .fa-caps-tile { padding: 7px 9px; gap: 2px; border-radius: 10px; }
+.fa-dialogs.is-mobile .fa-caps-label { font-size: 10.5px; }
+.fa-dialogs.is-mobile .fa-caps-time { font-size: 15.5px; }
+.fa-dialogs.is-mobile .fa-caps-sub { font-size: 10px; }
+.fa-dialogs.is-mobile .fa-badge { font-size: 10.5px; padding: 2px 6px; }
+.fa-dialogs.is-mobile .fa-small { font-size: 11.5px; }
+.fa-dialogs.is-mobile .fa-field-row { gap: 6px; margin-top: 6px; }
+.fa-dialogs.is-mobile .fa-field-row > .fa-label { min-width: 0 !important; flex: 1 1 125px !important; font-size: 11px; gap: 3px; }
+.fa-dialogs.is-mobile :is(.fa-input, .fa-select) {
+  min-width: 0; width: 100% !important; min-height: 34px; padding: 5px 8px; font-size: 13px; border-radius: 9px;
+}
+.fa-dialogs.is-mobile :is(.fa-btn, .fa-approve-btn, .fa-reject-btn) {
+  min-height: 32px; padding: 5px 10px; font-size: 12px; border-radius: 9px;
+}
+.fa-dialogs.is-mobile .fa-btn.sm {
+  min-height: 28px; padding: 3px 8px; font-size: 11.5px;
+}
 .fa-dialogs.is-mobile :is(.fa-btn, .fa-nw) { white-space: normal; }
-.fa-dialogs.is-mobile .fa-step-btns button { min-height: 40px; }
+.fa-dialogs.is-mobile .fa-step-btns button { min-height: 32px; padding: 4px 8px; font-size: 11.5px; }
+.fa-dialogs.is-mobile .fa-req-row { padding: 6px 8px; font-size: 11.5px; }
+.fa-dialogs.is-mobile .fa-modal footer { margin-top: 10px; gap: 6px; }
 .fa-dialogs.is-mobile footer .fa-btn { flex: 1 1 auto; }
 .fa-dialogs.is-mobile table.m-cards thead:has(.fa-select-all) { display: block; position: sticky; top: 0; z-index: 6; }
 .fa-dialogs.is-mobile table.m-cards thead tr { padding: 0; background: var(--bg-card); }
 .fa-dialogs.is-mobile table.m-cards th:not(.fa-select-all) { display: none; }
 .fa-dialogs.is-mobile table.m-cards .fa-select-all { padding: 0; border-radius: 12px; }
-.fa-dialogs.is-mobile .fa-select-all label { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; }
+.fa-dialogs.is-mobile .fa-select-all label { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 10px; font-size: 12px; }
 .fa-dialogs.is-mobile .fa-select-all span { display: inline; }
-.fa-dialogs.is-mobile input[type="checkbox"] { width: 22px; height: 22px; }
+.fa-dialogs.is-mobile input[type="checkbox"] { width: 16px; height: 16px; }
 .fa-slot-tools {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
 }
 .fa-slot-tools label {
-  display: flex; align-items: center; gap: 7px; min-height: 44px;
-  font-weight: 600; font-size: 12px; cursor: pointer; color: var(--text-2);
+  display: flex; align-items: center; gap: 5px; min-height: 28px;
+  font-weight: 600; font-size: 11.5px; cursor: pointer; color: var(--text-2);
 }
 .fa-slot-tools label:has(:checked) { color: var(--blue); }
-.fa-slot-tools .fa-btn { width: 44px; padding: 0; font-size: 24px; line-height: 1; }
+.fa-slot-tools .fa-btn { width: 32px; min-height: 28px; padding: 0; font-size: 17px; line-height: 1; }
 .fa-dialogs.is-mobile .fa-slot-scroll {
-  min-width: 0; max-width: 100%; padding-bottom: 6px;
+  min-width: 0; max-width: 100%; padding-bottom: 4px;
   container: slot-window / inline-size;
   overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scroll-padding-inline: 1px;
 }
@@ -1576,16 +1598,17 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
 .fa-dialogs.is-mobile .fa-slot-cells.is-range-mode { touch-action: pan-y; }
 .fa-dialogs.is-mobile .fa-slot-pill { display: none; }
 .fa-dialogs.is-mobile .fa-slot-hour {
-  height: 36px; font-size: 12px; color: var(--text-1); scroll-snap-align: start;
+  height: 28px; font-size: 11px; color: var(--text-1); scroll-snap-align: start;
 }
 .fa-dialogs.is-mobile .fa-slot-cell {
-  min-width: 0; height: 52px; font-size: 12px; border-right-color: rgba(128, 145, 170, .38);
+  min-width: 0; height: 38px; font-size: 11px; border-right-color: rgba(128, 145, 170, .38);
   -webkit-tap-highlight-color: transparent;
 }
 .fa-dialogs.is-mobile .fa-slot-cell.is-selected::before {
-  content: ''; width: 7px; height: 13px; transform: translateY(-2px) rotate(45deg);
+  content: ''; width: 7px; height: 12px; transform: translateY(-2px) rotate(45deg);
   border: solid var(--slot-ring); border-width: 0 2px 2px 0;
 }
+.fa-dialogs.is-mobile .fa-slot-summary { padding: 6px 8px; font-size: 11.5px; margin-top: 6px; }
 .fa-dialogs.is-mobile .fa-slot-summary > span {
   flex: 1 1 0; min-width: 0; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere;
 }
