@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  FIELD_TEAMS,
   addDays,
   addMonths,
   buildWorkSlotsForSchedule,
@@ -12,11 +13,13 @@ import {
   highBalanceForLead,
   mergeFieldAndBaseRounds,
   nextRound,
+  normalizeTeamKey,
   parseAdjReason,
   roundStatsForMember,
   suggestShortfallSlotStarts,
   summarizeSelectedSlots,
 } from './fieldAttendanceEngine.js';
+import { isExternalBusinessDept, isManagedAttendanceDept } from './dashboardUtils.js';
 
 const baseDb = () => ({
   baseHolidays: { '2026-12-25': '성탄절' },
@@ -292,4 +295,12 @@ test('mergeFieldAndBaseRounds preserves active/past 2026 round when only future 
   });
   assert.equal(overlapMerged[0].end, '2026-12-31');
   assert.equal(overlapMerged[1].start, '2027-01-01');
+});
+
+test('FIELD_TEAMS, normalizeTeamKey, and external business dept helpers include 사업관리 4팀', () => {
+  assert.ok(FIELD_TEAMS.some((t) => t.id === '사업관리 4팀'));
+  assert.equal(normalizeTeamKey('사업관리4팀'), '사업관리 4팀');
+  assert.equal(normalizeTeamKey('사업관리 4팀'), '사업관리 4팀');
+  assert.equal(isExternalBusinessDept('사업관리 4팀'), true);
+  assert.equal(isManagedAttendanceDept('사업관리 4팀'), true);
 });

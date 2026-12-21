@@ -14,9 +14,11 @@ const EXTERNAL_BIZ_DEPTS = [
   '사업관리1팀',
   '사업관리2팀',
   '사업관리3팀',
+  '사업관리4팀',
   '사업관리 1팀',
   '사업관리 2팀',
   '사업관리 3팀',
+  '사업관리 4팀',
 ];
 
 function normalizeDeptName(value = '') {
@@ -25,7 +27,7 @@ function normalizeDeptName(value = '') {
 
 function isExternalBizDept(dept = '') {
   const norm = normalizeDeptName(dept);
-  return ['사업개발팀', '사업관리1팀', '사업관리2팀', '사업관리3팀'].some(
+  return ['사업개발팀', '사업관리1팀', '사업관리2팀', '사업관리3팀', '사업관리4팀'].some(
     (d) => normalizeDeptName(d) === norm
   );
 }

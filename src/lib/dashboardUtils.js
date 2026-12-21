@@ -9,9 +9,11 @@ export const MANAGED_ATTENDANCE_DEPTS = [
   '사업관리1팀',
   '사업관리2팀',
   '사업관리3팀',
+  '사업관리4팀',
   '사업관리 1팀',
   '사업관리 2팀',
   '사업관리 3팀',
+  '사업관리 4팀',
 ];
 
 export const EXTERNAL_BUSINESS_DEPTS = [
@@ -19,9 +21,11 @@ export const EXTERNAL_BUSINESS_DEPTS = [
   '사업관리1팀',
   '사업관리2팀',
   '사업관리3팀',
+  '사업관리4팀',
   '사업관리 1팀',
   '사업관리 2팀',
   '사업관리 3팀',
+  '사업관리 4팀',
 ];
 
 export const normalizeDeptLoose = (value) => normalizeDeptName(value).replace(/\s+/g, '');

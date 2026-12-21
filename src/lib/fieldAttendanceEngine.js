@@ -6,6 +6,7 @@ export const FIELD_TEAMS = [
   { id: '사업관리 1팀', name: '사업관리 1팀' },
   { id: '사업관리 2팀', name: '사업관리 2팀' },
   { id: '사업관리 3팀', name: '사업관리 3팀' },
+  { id: '사업관리 4팀', name: '사업관리 4팀' },
   { id: '사업개발팀', name: '사업개발팀' },
 ];
 
@@ -192,6 +193,7 @@ export const normalizeTeamKey = (value = '') => {
   if (clean === '사업관리1팀') return '사업관리 1팀';
   if (clean === '사업관리2팀') return '사업관리 2팀';
   if (clean === '사업관리3팀') return '사업관리 3팀';
+  if (clean === '사업관리4팀') return '사업관리 4팀';
   if (clean === '사업개발팀') return '사업개발팀';
   return String(value || '').trim();
 };

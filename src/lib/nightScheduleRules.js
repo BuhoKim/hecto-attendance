@@ -28,6 +28,7 @@ const SPECIAL_DAY_TEAM_DEPTS = new Set([
   '사업관리1팀',
   '사업관리2팀',
   '사업관리3팀',
+  '사업관리4팀',
 ].map(normalizeDept));
 
 export const isNightTeamDept = (dept = '') => NIGHT_TEAM_DEPTS.has(normalizeDept(dept));

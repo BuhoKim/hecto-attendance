@@ -40,7 +40,7 @@ const MY_COMPANY_CODE = '1600';
 const DEPT_FILTER_SQL = `(
   d.N_DEPT = '플랫폼서비스실'
   OR d.N_DEPT = '사업개발팀'
-  OR d.N_DEPT REGEXP '사업관리 ?[123]팀'
+  OR d.N_DEPT REGEXP '사업관리 ?[1234]팀'
 )`;
 
 // 단말기 코드 → 명칭 매핑 (이미지 기준 정확한 명칭)

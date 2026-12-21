@@ -377,7 +377,7 @@ export default function TaxiReportPage() {
                   }}
                 >
                   <option value="ALL">
-                    {meta.permissionScope === 'ADMIN' ? '전체 부서 (All)' : '외부사업팀 전체 (4개 부서)'}
+                    {meta.permissionScope === 'ADMIN' ? '전체 부서 (All)' : '외부사업팀 전체 (5개 부서)'}
                   </option>
                   {meta.permissionScope === 'EXTERNAL_BIZ' ? (
                     <>
@@ -385,6 +385,7 @@ export default function TaxiReportPage() {
                       <option value="사업관리1팀">사업관리1팀</option>
                       <option value="사업관리2팀">사업관리2팀</option>
                       <option value="사업관리3팀">사업관리3팀</option>
+                      <option value="사업관리4팀">사업관리4팀</option>
                     </>
                   ) : (
                     availableDepts.map((d) => (

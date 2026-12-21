@@ -5,7 +5,7 @@ import { getLeaveDisplayLabel } from './leaveRules';
 
 export const TWO_HOUR_LEAVE_CODES = new Set(['19', '20', '21', '22', '23', '24', '25', '26', '27', '28']);
 
-export const EARLY_MORNING_TARGET_DEPTS = new Set(['사업개발팀', '사업관리1팀', '사업관리2팀', '사업관리3팀']);
+export const EARLY_MORNING_TARGET_DEPTS = new Set(['사업개발팀', '사업관리1팀', '사업관리2팀', '사업관리3팀', '사업관리4팀']);
 
 export const toMinutes = (timeValue) => {
   const [hours = 0, minutes = 0] = String(timeValue || '00:00').substring(0, 5).split(':').map((v) => Number(v) || 0);

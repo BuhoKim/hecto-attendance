@@ -243,7 +243,7 @@ export const uiText = {
       overviewSubtitle: '각 기간의 평균 근무시간과 남은 조정 가능 시간을 보여줍니다.',
       detailTitle: '선택 기간 대상자별 상세',
       detailSubtitle: '외부사업 부서만 집계되며, 초과시간은 30분 단위로 0.5시간씩 계산합니다.',
-      externalDeptNotice: '대상 부서는 사업개발팀, 사업관리 1팀, 사업관리 2팀, 사업관리 3팀만 포함됩니다.',
+      externalDeptNotice: '대상 부서는 사업개발팀, 사업관리 1팀, 사업관리 2팀, 사업관리 3팀, 사업관리 4팀만 포함됩니다.',
       overviewHeaders: {
         round: '차수',
         name: '이름',

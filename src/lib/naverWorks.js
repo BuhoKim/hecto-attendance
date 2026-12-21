@@ -181,7 +181,7 @@ function formatDateDashed(rawDateStr) {
 function isBusinessManagementTeam(dept) {
   if (!dept) return false;
   const d = String(dept).replace(/\s+/g, '');
-  return d.includes('사업관리1팀') || d.includes('사업관리2팀') || d.includes('사업관리3팀');
+  return d.includes('사업관리1팀') || d.includes('사업관리2팀') || d.includes('사업관리3팀') || d.includes('사업관리4팀');
 }
 
 export function calculateLeaveTimeWindow(leave) {

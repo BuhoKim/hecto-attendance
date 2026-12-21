@@ -1,6 +1,6 @@
 import { isExecutivePosition as isExecutivePositionRole } from './roleUtils';
 
-const TEAM_DEPTS = ['사업개발팀', '사업관리 1팀', '사업관리 2팀', '사업관리 3팀'];
+const TEAM_DEPTS = ['사업개발팀', '사업관리 1팀', '사업관리 2팀', '사업관리 3팀', '사업관리 4팀'];
 
 export const OVERTIME_TEAM_DEPTS = TEAM_DEPTS;
 

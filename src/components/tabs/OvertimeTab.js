@@ -12,7 +12,7 @@ import {
 } from '@/lib/scheduleResolver';
 import { getAdjustmentMinutes, getAdjustmentDeductionMinutes, getScheduleDurationMinutes } from '@/lib/scheduleUtils';
 
-const TARGET_DEPTS = ['사업개발팀', '사업관리1팀', '사업관리2팀', '사업관리3팀'];
+const TARGET_DEPTS = ['사업개발팀', '사업관리1팀', '사업관리2팀', '사업관리3팀', '사업관리4팀'];
 const WEEK_HOURS_MINUTES = 40 * 60;
 
 const normalizeDept = (value = '') => String(value || '').trim().replace(/\s+/g, '');
@@ -447,7 +447,7 @@ export default function OvertimeTab({
           <div>
             <h3 className="card-title">초과근무 관리</h3>
             <p className="card-subtitle">
-              {isTeamLeaderOnly ? `${myDept} 소속 초과근무 대상자 현황` : '사업개발팀 및 사업관리 1~3팀 초과근무 관리'}
+              {isTeamLeaderOnly ? `${myDept} 소속 초과근무 대상자 현황` : '사업개발팀 및 사업관리 1~4팀 초과근무 관리'}
             </p>
           </div>
 

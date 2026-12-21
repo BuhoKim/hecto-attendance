@@ -23,7 +23,7 @@ const MYSQL_CONFIG = {
 const DEPT_FILTER_SQL = `(
   d.N_DEPT = '플랫폼서비스실'
   OR d.N_DEPT = '사업개발팀'
-  OR d.N_DEPT REGEXP '사업관리 ?[123]팀'
+  OR d.N_DEPT REGEXP '사업관리 ?[1234]팀'
 )`;
 
 const GATE_MAPPING = {
