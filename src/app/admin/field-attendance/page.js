@@ -15,6 +15,8 @@ import {
   normalizeTeamKey,
   segAt,
 } from '@/lib/fieldAttendanceEngine';
+import { normalizeEmpNoKey } from '@/lib/dashboardUtils';
+import { isExecutivePosition, isLeaderPosition } from '@/lib/roleUtils';
 import {
   MyAttendanceView,
   TeamAttendanceView,
@@ -47,6 +49,10 @@ function readSessionCache(monthKey) {
     const parsed = JSON.parse(raw);
     if (!parsed || parsed.expiresAt < Date.now()) return null;
     if (!parsed.data?.loadedMonths?.includes(monthKey)) return null;
+    const curEmpNo = localStorage.getItem('user-emp-no') || '';
+    if (curEmpNo && parsed.data?.sessionUser?.empNo && normalizeEmpNoKey(curEmpNo) !== normalizeEmpNoKey(parsed.data.sessionUser.empNo)) {
+      return null;
+    }
     return parsed.data;
   } catch {
     return null;
@@ -272,11 +278,25 @@ export default function FieldAttendanceAdminPage() {
 
   const applyServerSnapshot = useCallback((snapshot) => {
     rawServerRef.current = snapshot;
-    if (snapshot?.sessionUser) setSessionUser(snapshot.sessionUser);
+    const su = snapshot?.sessionUser;
+    if (su) setSessionUser(su);
     const merged = mergeOverlay(snapshot);
     setDb(merged);
+
+    let matchedSelf = null;
+    if (su && !su.isAdmin) {
+      const selfKey = normalizeEmpNoKey(su.empNo);
+      matchedSelf = (merged?.members || []).find((m) => normalizeEmpNoKey(m.id) === selfKey) || null;
+      setActorId(matchedSelf ? matchedSelf.id : su.empNo || '__self__');
+    }
+
     if (merged?.members?.length) {
       setActiveTeamId((cur) => {
+        const preferred = matchedSelf?.dept || (!su?.isAdmin ? su?.dept : '') || '';
+        const preferredKey = preferred ? normalizeTeamKey(preferred) : '';
+        if (preferredKey && (merged.teams || []).some((t) => t.id === preferredKey)) {
+          return cur && (merged.teams || []).some((t) => t.id === cur) ? cur : preferredKey;
+        }
         const valid = (merged.teams || []).some((t) => t.id === cur);
         if (valid) return cur;
         return normalizeTeamKey(merged.members[0].dept || '사업관리 1팀');
@@ -407,9 +427,11 @@ export default function FieldAttendanceAdminPage() {
 
   const today = db?.today || monthKey + '-01';
 
+  const isSessionAdmin = !!sessionUser?.isAdmin;
+
   const actor = useMemo(() => {
     if (!db) return null;
-    if (actorId === '__admin__') {
+    if (isSessionAdmin && actorId === '__admin__') {
       const own = sessionUser?.empNo ? (db.members || []).find((m) => m.id === sessionUser.empNo) : null;
       if (own) return { ...own, role: 'admin' };
       return {
@@ -427,8 +449,32 @@ export default function FieldAttendanceAdminPage() {
         assign: [{ teamId: activeTeamId, projectId: '', from: '2024-01-01', to: null }],
       };
     }
-    return (db.members || []).find((m) => m.id === actorId) || db.members?.[0] || null;
-  }, [db, actorId, sessionUser, activeTeamId]);
+
+    const targetKey = normalizeEmpNoKey(isSessionAdmin ? actorId : sessionUser?.empNo || actorId);
+    const matched = (db.members || []).find((m) => normalizeEmpNoKey(m.id) === targetKey || m.id === actorId);
+    if (matched) return matched;
+    if (isSessionAdmin) return db.members?.[0] || null;
+
+    const leadFallback =
+      Boolean(sessionUser?.isLeader) ||
+      isLeaderPosition(sessionUser?.position) ||
+      isExecutivePosition(sessionUser?.position);
+    return {
+      id: sessionUser?.empNo || '__self__',
+      empNo: sessionUser?.empNo || '__self__',
+      name: sessionUser?.name || '직원',
+      rank: sessionUser?.rank || '',
+      empType: leadFallback ? '팀장' : '정규직',
+      role: leadFallback ? 'lead' : 'member',
+      dept: sessionUser?.dept || activeTeamId,
+      joinDate: '2025-01-01',
+      leaveDate: null,
+      baseScheduleStart: '10:00',
+      baseScheduleEnd: '19:00',
+      assign: [{ teamId: normalizeTeamKey(sessionUser?.dept || activeTeamId), projectId: '', from: '2025-01-01', to: null }],
+      notInFieldTeam: true,
+    };
+  }, [db, actorId, sessionUser, activeTeamId, isSessionAdmin]);
 
   const postAction = useCallback(
     async (action, payload, localFallbackFn) => {
@@ -545,10 +591,11 @@ export default function FieldAttendanceAdminPage() {
     notify(decision === 'approved' ? '보정 요청을 승인하고 퇴근·조정 시간을 반영했어요' : '보정 요청을 반려했어요');
   };
 
-  const handleSubmitAdj = async (member, date, slot, hours, reason, curBal) => {
+  const handleSubmitAdj = async (member, date, slot, hours, reason, curBal, timeRange = '') => {
     const willBeNegative = curBal - hours < 0;
     const st = db?.settings?.approvalMode === 'auto' && !willBeNegative ? 'approved' : 'pending';
     const id = `ar_${Date.now()}`;
+    const cleanReason = reason.trim() || '개인 근무조정 사용';
     await postAction(
       'save_adj_request',
       {
@@ -557,8 +604,9 @@ export default function FieldAttendanceAdminPage() {
         empName: member.name,
         workDate: date,
         slot,
+        timeRange,
         hours,
-        reason: reason.trim() || '개인 근무조정 사용',
+        reason: cleanReason,
         status: st,
         by: st === 'approved' ? actor?.name : '',
       },
@@ -569,8 +617,9 @@ export default function FieldAttendanceAdminPage() {
           empId: member.id,
           date,
           slot,
+          timeRange,
           hours,
-          reason: reason.trim() || '개인 근무조정 사용',
+          reason: cleanReason,
           status: st,
           by: st === 'approved' ? actor?.name : '',
           at: today,
@@ -595,11 +644,25 @@ export default function FieldAttendanceAdminPage() {
     else ov.adjRequests.push(updated);
   };
 
-  const handleApproveAdj = async (adj) => {
+  const buildAdjActionPayload = (adj, extra = {}) => {
     const member = (db.members || []).find((m) => m.id === adj.empId);
+    return {
+      id: adj.id,
+      empNo: adj.empId,
+      empName: member?.name,
+      workDate: adj.date,
+      slot: adj.slot,
+      timeRange: adj.timeRange || '',
+      hours: adj.hours,
+      reason: adj.reason,
+      ...extra,
+    };
+  };
+
+  const handleApproveAdj = async (adj) => {
     await postAction(
       'save_adj_request',
-      { id: adj.id, empNo: adj.empId, empName: member?.name, workDate: adj.date, slot: adj.slot, hours: adj.hours, reason: adj.reason, status: 'approved', by: actor?.name },
+      buildAdjActionPayload(adj, { status: 'approved', by: actor?.name }),
       (ov) => updateAdjStatusLocal(ov, adj, { status: 'approved', by: actor?.name })
     );
     setModal(null);
@@ -607,10 +670,9 @@ export default function FieldAttendanceAdminPage() {
   };
 
   const handleRejectAdj = async (adj) => {
-    const member = (db.members || []).find((m) => m.id === adj.empId);
     await postAction(
       'save_adj_request',
-      { id: adj.id, empNo: adj.empId, empName: member?.name, workDate: adj.date, slot: adj.slot, hours: adj.hours, reason: adj.reason, status: 'rejected', by: actor?.name },
+      buildAdjActionPayload(adj, { status: 'rejected', by: actor?.name }),
       (ov) => updateAdjStatusLocal(ov, adj, { status: 'rejected', by: actor?.name })
     );
     setModal(null);
@@ -618,10 +680,9 @@ export default function FieldAttendanceAdminPage() {
   };
 
   const handleWithdrawAdj = async (adj) => {
-    const member = (db.members || []).find((m) => m.id === adj.empId);
     await postAction(
       'save_adj_request',
-      { id: adj.id, empNo: adj.empId, empName: member?.name, workDate: adj.date, slot: adj.slot, hours: adj.hours, reason: adj.reason, status: 'cancelled' },
+      buildAdjActionPayload(adj, { status: 'cancelled' }),
       (ov) => updateAdjStatusLocal(ov, adj, { status: 'cancelled' })
     );
     setModal(null);
@@ -629,22 +690,10 @@ export default function FieldAttendanceAdminPage() {
   };
 
   const handleConfirmCancelAdj = async (adj, cancelReason, autoNow) => {
-    const member = (db.members || []).find((m) => m.id === adj.empId);
     const status = autoNow ? 'cancelled' : 'cancel_pending';
     await postAction(
       'save_adj_request',
-      {
-        id: adj.id,
-        empNo: adj.empId,
-        empName: member?.name,
-        workDate: adj.date,
-        slot: adj.slot,
-        hours: adj.hours,
-        reason: adj.reason,
-        status,
-        cancelReason,
-        cancelAt: today,
-      },
+      buildAdjActionPayload(adj, { status, cancelReason, cancelAt: today }),
       (ov) => updateAdjStatusLocal(ov, adj, { status, cancelReason, cancelAt: today })
     );
     setModal(null);
@@ -652,22 +701,14 @@ export default function FieldAttendanceAdminPage() {
   };
 
   const handleApproveCancelAdj = async (adj) => {
-    const member = (db.members || []).find((m) => m.id === adj.empId);
     await postAction(
       'save_adj_request',
-      {
-        id: adj.id,
-        empNo: adj.empId,
-        empName: member?.name,
-        workDate: adj.date,
-        slot: adj.slot,
-        hours: adj.hours,
-        reason: adj.reason,
+      buildAdjActionPayload(adj, {
         status: 'cancelled',
         cancelReason: adj.cancelReason,
         cancelAt: adj.cancelAt,
         by: actor?.name,
-      },
+      }),
       (ov) => updateAdjStatusLocal(ov, adj, { status: 'cancelled', by: actor?.name })
     );
     setModal(null);
@@ -675,21 +716,9 @@ export default function FieldAttendanceAdminPage() {
   };
 
   const handleKeepCancelAdj = async (adj) => {
-    const member = (db.members || []).find((m) => m.id === adj.empId);
     await postAction(
       'save_adj_request',
-      {
-        id: adj.id,
-        empNo: adj.empId,
-        empName: member?.name,
-        workDate: adj.date,
-        slot: adj.slot,
-        hours: adj.hours,
-        reason: adj.reason,
-        status: 'approved',
-        cancelReason: '',
-        by: actor?.name,
-      },
+      buildAdjActionPayload(adj, { status: 'approved', cancelReason: '', by: actor?.name }),
       (ov) => updateAdjStatusLocal(ov, adj, { status: 'approved', cancelReason: '' })
     );
     setModal(null);
@@ -1061,6 +1090,7 @@ export default function FieldAttendanceAdminPage() {
       title="외부사업 근태·조정"
       subtitle="실제 Supabase 캡스 출입·그룹웨어 휴가·근무일정·차수 데이터와 연동됩니다."
       activeHref="/admin/field-attendance"
+      onRefresh={() => fetchData(monthKey, { force: true })}
     >
       <div
         ref={shellRef}
@@ -1076,7 +1106,7 @@ export default function FieldAttendanceAdminPage() {
                   ? '캡스·휴가·차수 DB 연동됨 (확장 테이블 일부 로컬 폴백)'
                   : 'Supabase 전체 실시간 연동'}
             </span>
-            {db?.missingFieldTables?.length > 0 && (
+            {isSessionAdmin && db?.missingFieldTables?.length > 0 && (
               <button
                 type="button"
                 className="fa-btn sm"
@@ -1089,7 +1119,7 @@ export default function FieldAttendanceAdminPage() {
           </div>
 
           <div className="fa-toolbar-actions">
-            {db && (
+            {db && isSessionAdmin && (
               <select
                 className="fa-select"
                 aria-label="기준 계정 전환"
@@ -1112,7 +1142,7 @@ export default function FieldAttendanceAdminPage() {
               </select>
             )}
 
-            {isMob && (
+            {isSessionAdmin && isMob && (
               <button
                 type="button"
                 className={`fa-btn sm ${mobPolicyOpen ? 'primary' : ''}`}
@@ -1156,7 +1186,7 @@ export default function FieldAttendanceAdminPage() {
               ))}
             </div>
 
-            {(!isMob || mobPolicyOpen) && (
+            {isSessionAdmin && (!isMob || mobPolicyOpen) && (
               <div className="fa-policy-bar">
                 <span className="fa-badge purple">인사팀 협의 비교</span>
                 <label>
@@ -1188,6 +1218,14 @@ export default function FieldAttendanceAdminPage() {
           </div>
         )}
 
+        {actor?.notInFieldTeam && (
+          <div className="fa-info-banner">
+            <span>
+              현재 소속({actor.dept || '미지정'})은 외부사업 근태·조정 대상 부서가 아닙니다. 팀 근태 조회만 가능하며 개인 차수는 표시되지 않습니다.
+            </span>
+          </div>
+        )}
+
         {error && (
           <div className="fa-error-banner">
             <span>{error}</span>
@@ -1214,7 +1252,7 @@ export default function FieldAttendanceAdminPage() {
                 onToggleMobNotice={() => setMobNoticeOpen((v) => !v)}
                 onShiftMonth={shiftMonth}
                 onOpenDay={(empId, date) => setModal({ type: 'day', empId, date })}
-                onOpenPeriod={() => setModal({ type: 'period' })}
+                onOpenPeriod={() => isLead && setModal({ type: 'period' })}
                 onOpenRoundModal={(empId) => setModal({ type: 'round', empId })}
                 onOpenBulkRound={openBulkRoundModal}
                 onOpenCancelAdj={(adjId) => setModal({ type: 'cancelAdj', adjId })}
@@ -1302,23 +1340,6 @@ export default function FieldAttendanceAdminPage() {
             )}
           </>
         ) : null}
-
-        {isMob && db && (
-          <nav className="fa-mob-bottom-nav" aria-label="모바일 하단 탭">
-            {tabs.map(([k, lbl, Icon, badge]) => (
-              <button
-                key={k}
-                type="button"
-                className={`fa-mob-nav-btn ${tab === k ? 'active' : ''}`}
-                onClick={() => setTab(k)}
-              >
-                <Icon size={18} />
-                <span>{lbl}</span>
-                {badge > 0 && <span className={`fa-mob-nav-pill ${pendCount ? '' : 'amber'}`}>{badge}</span>}
-              </button>
-            ))}
-          </nav>
-        )}
       </div>
 
       {/* Modals */}
@@ -1365,7 +1386,7 @@ export default function FieldAttendanceAdminPage() {
         );
       })()}
 
-      {modal?.type === 'period' && db && actor && (
+      {modal?.type === 'period' && isLead && db && actor && (
         <PeriodScheduleModal
           db={db}
           actor={actor}

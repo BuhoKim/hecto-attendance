@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Image from 'next/image';
 import { RefreshCw, Save, KeyRound, BadgeInfo, Sun, Moon } from 'lucide-react';
 import { formatClockTime } from '../../lib/clock';
 import { usePersistentTheme } from '../../lib/usePersistentTheme';
 import AppSidebar from '../../components/AppSidebar';
+import MobileBottomNav from '../../components/MobileBottomNav';
 import { getMainSidebarItems, sidebarActionIcons } from '../../lib/sidebarConfig';
 import { rankOptions } from '../../lib/employeeOptions';
 import { uiText } from '../../lib/uiText';
@@ -276,6 +278,30 @@ export default function MyPage() {
         version={APP_COPY.version}
       />
 
+      <div className="mobile-header">
+        <Image
+          src="/HQ.png"
+          alt="HECTO"
+          width={120}
+          height={32}
+          className="mobile-header__logo"
+          priority
+          style={{ objectFit: 'contain' }}
+        />
+        <div className="mobile-header__actions">
+          <button className="icon-btn" onClick={() => window.location.reload()} title={pageCopy.reloadTooltip}>
+            <RefreshCw style={{ width: 15, height: 15 }} />
+          </button>
+          <button
+            className="icon-btn"
+            onClick={toggleTheme}
+            title={theme === 'dark' ? pageCopy.lightModeTooltip : pageCopy.darkModeTooltip}
+          >
+            {theme === 'dark' ? <Sun style={{ width: 15, height: 15 }} /> : <Moon style={{ width: 15, height: 15 }} />}
+          </button>
+        </div>
+      </div>
+
       <main className="main-content">
         <div className="top-bar">
           <div>
@@ -419,6 +445,22 @@ export default function MyPage() {
           </div>
         </div>
       </main>
+
+      <MobileBottomNav
+        activeTab="MYPAGE"
+        onNavigate={(href) => { if (href) router.push(href); }}
+        isAdmin={userIsAdmin}
+        isLeader={userIsLeader}
+        profile={{
+          empNo: sidebarProfile.empNo,
+          name: sidebarProfile.name || (userIsAdmin ? pageCopy.adminProfileName : pageCopy.employeeProfileName),
+          rank: sidebarProfile.rank,
+          team: sidebarProfile.team,
+          dept: sidebarProfile.team,
+          position: profile.position,
+        }}
+        onLogout={handleLogout}
+      />
     </div>
   );
 }

@@ -1,25 +1,30 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   WEEKDAY_LABELS,
   addDays,
   addMonths,
+  buildWorkSlotsForSchedule,
   calcDayForMember,
   calcProjectedOtForTimes,
   curRound,
   diffDays,
   dow,
   fh,
+  formatAdjSlotLabel,
   getDayKind,
   getHolidayNameFromMaps,
   nextRound,
   pad2,
+  parseTimeRangesToIntervals,
   roundMonthsLabel,
   roundStatsForMember,
   roundStatus,
   segAt,
   sortedRounds,
+  suggestShortfallSlotStarts,
+  summarizeSelectedSlots,
   toMin,
 } from '@/lib/fieldAttendanceEngine';
 
@@ -77,9 +82,92 @@ export function DayDetailModal({
   const [apReason, setApReason] = useState(c.appeal?.reason || '');
   const [editOutOpen, setEditOutOpen] = useState(Boolean(c.missingOut || c.appeal));
 
-  const [adjSlot, setAdjSlot] = useState('pm');
-  const [selH, setSelH] = useState(c.shortfall > 0 ? c.shortfall : 1.0);
   const [adjReason, setAdjReason] = useState('');
+  const [hoverSlotStart, setHoverSlotStart] = useState(null);
+  const dragRef = useRef(null);
+
+  const workSlots = buildWorkSlotsForSchedule(c.sch);
+  const coveredSlotMap = new Map();
+  if (workSlots.length) {
+    const selectable = workSlots.filter((s) => !s.isLunch);
+    const amLeaves = c.leaves.filter((l) => l.slot === 'am').reduce((s, l) => s + Number(l.hours || 0), 0);
+    const pmLeaves = c.leaves.filter((l) => l.slot === 'pm').reduce((s, l) => s + Number(l.hours || 0), 0);
+    for (let i = 0; i < Math.round(amLeaves * 2) && i < selectable.length; i += 1) {
+      coveredSlotMap.set(selectable[i].startMin, { kind: 'leave', label: '휴가' });
+    }
+    for (let i = 0; i < Math.round(pmLeaves * 2) && i < selectable.length; i += 1) {
+      coveredSlotMap.set(selectable[selectable.length - 1 - i].startMin, { kind: 'leave', label: '휴가' });
+    }
+    for (const a of c.adjs) {
+      if (a.timeRange) {
+        const ivs = parseTimeRangesToIntervals(a.timeRange, c.sch);
+        for (const sl of selectable) {
+          if (ivs.some(([s, e]) => sl.startMin >= s && sl.endMin <= e)) {
+            coveredSlotMap.set(sl.startMin, { kind: 'adj', label: a.status === 'pending' ? '대기' : '신청' });
+          }
+        }
+      } else {
+        const cnt = Math.round(Number(a.hours || 0) * 2);
+        if (a.slot === 'am') {
+          let left = cnt;
+          for (const sl of selectable) {
+            if (left <= 0) break;
+            if (!coveredSlotMap.has(sl.startMin)) {
+              coveredSlotMap.set(sl.startMin, { kind: 'adj', label: a.status === 'pending' ? '대기' : '신청' });
+              left -= 1;
+            }
+          }
+        } else if (a.slot === 'pm') {
+          let left = cnt;
+          for (let i = selectable.length - 1; i >= 0 && left > 0; i -= 1) {
+            const sl = selectable[i];
+            if (!coveredSlotMap.has(sl.startMin)) {
+              coveredSlotMap.set(sl.startMin, { kind: 'adj', label: a.status === 'pending' ? '대기' : '신청' });
+              left -= 1;
+            }
+          }
+        }
+      }
+    }
+  }
+  const disabledSlotSet = new Set(coveredSlotMap.keys());
+  const [selectedStarts, setSelectedStarts] = useState(() =>
+    suggestShortfallSlotStarts({
+      sch: c.sch,
+      leaves: c.leaves,
+      adjs: c.adjs,
+      effIn: c.effIn,
+      effOut: c.effOut,
+      shortfall: c.shortfall,
+      disabledSet: disabledSlotSet,
+    })
+  );
+
+  useEffect(() => {
+    const endDrag = () => {
+      dragRef.current = null;
+    };
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+    return () => {
+      window.removeEventListener('pointerup', endDrag);
+      window.removeEventListener('pointercancel', endDrag);
+    };
+  }, []);
+
+  const slotSummary = summarizeSelectedSlots(workSlots, selectedStarts, c.sch);
+  const selH = slotSummary.hours;
+  const adjSlot = slotSummary.slot;
+  const adjTimeRange = slotSummary.timeRange;
+
+  const setSlotSelected = (startMin, shouldSelect) => {
+    setSelectedStarts((prev) => {
+      const has = prev.includes(startMin);
+      if (shouldSelect && !has) return [...prev, startMin].sort((a, b) => a - b);
+      if (!shouldSelect && has) return prev.filter((x) => x !== startMin);
+      return prev;
+    });
+  };
 
   const [memoText, setMemoText] = useState(c.memo || '');
   const [busy, setBusy] = useState(false);
@@ -162,55 +250,57 @@ export function DayDetailModal({
         </div>
       )}
 
-      <div className="fa-modal-box">
-        <h4>
-          <span>1. 적용 근무시간 ({c.sch ? c.sch.source : '휴무'})</span>
-          <span className="fa-badge purple">{c.sch ? `${c.sch.inTime}~${c.sch.outTime}` : '0시간'}</span>
-        </h4>
-        {canEdit && c.kind === 'work' && (
-          <div className="fa-field-row">
-            <label className="fa-label">
-              이 날만(1~2일 단기) 출근
-              <input type="time" className="fa-input" value={ovIn} onChange={(e) => setOvIn(e.target.value)} />
-            </label>
-            <label className="fa-label">
-              퇴근
-              <input type="time" className="fa-input" value={ovOut} onChange={(e) => setOvOut(e.target.value)} />
-            </label>
-            <label className="fa-label" style={{ flex: 1 }}>
-              사유
-              <input
-                className="fa-input"
-                placeholder="예: 고객사 점검"
-                value={ovReason}
-                onChange={(e) => setOvReason(e.target.value)}
-              />
-            </label>
-            <button
-              type="button"
-              className="fa-btn primary sm"
-              disabled={busy}
-              onClick={() => runBusy(() => onSaveOverride(member, date, ovIn, ovOut, ovReason))}
-            >
-              저장
-            </button>
-            {existingOverride && !existingOverride.removed && (
+      {isLead && (
+        <div className="fa-modal-box">
+          <h4>
+            <span>1. 적용 근무시간 ({c.sch ? c.sch.source : '휴무'})</span>
+            <span className="fa-badge purple">{c.sch ? `${c.sch.inTime}~${c.sch.outTime}` : '0시간'}</span>
+          </h4>
+          {c.kind === 'work' && (
+            <div className="fa-field-row">
+              <label className="fa-label">
+                이 날만(1~2일 단기) 출근
+                <input type="time" className="fa-input" value={ovIn} onChange={(e) => setOvIn(e.target.value)} />
+              </label>
+              <label className="fa-label">
+                퇴근
+                <input type="time" className="fa-input" value={ovOut} onChange={(e) => setOvOut(e.target.value)} />
+              </label>
+              <label className="fa-label" style={{ flex: 1 }}>
+                사유
+                <input
+                  className="fa-input"
+                  placeholder="예: 고객사 점검"
+                  value={ovReason}
+                  onChange={(e) => setOvReason(e.target.value)}
+                />
+              </label>
               <button
                 type="button"
-                className="fa-btn sm"
+                className="fa-btn primary sm"
                 disabled={busy}
-                onClick={() => runBusy(() => onDeleteOverride(member, date))}
+                onClick={() => runBusy(() => onSaveOverride(member, date, ovIn, ovOut, ovReason))}
               >
-                해제
+                저장
               </button>
-            )}
-          </div>
-        )}
-      </div>
+              {existingOverride && !existingOverride.removed && (
+                <button
+                  type="button"
+                  className="fa-btn sm"
+                  disabled={busy}
+                  onClick={() => runBusy(() => onDeleteOverride(member, date))}
+                >
+                  해제
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="fa-modal-box">
         <h4>
-          <span>2. 캡스(안면인식) 출입기록</span>
+          <span>{isLead ? '2' : '1'}. 캡스(안면인식) 출입기록</span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             <span
               className={`fa-badge ${
@@ -337,7 +427,7 @@ export function DayDetailModal({
 
       <div className="fa-modal-box">
         <h4>
-          <span>3. 그룹웨어 휴가 내역</span>
+          <span>{isLead ? '3' : '2'}. 그룹웨어 휴가 내역</span>
           <span className="fa-badge cyan">자동 연동 · 캘린더 동기화됨</span>
         </h4>
         {c.leaves.length ? (
@@ -356,8 +446,8 @@ export function DayDetailModal({
       {canEdit && c.kind === 'work' && c.leaveH < 8 && (
         <div className="fa-modal-box">
           <h4>
-            <span>4. 근무조정(사용) 수기 신청</span>
-            <span className="fa-small fa-mute">0.5h 단위 신청 · 승인 취소 시 정상근무 복귀</span>
+            <span>{isLead ? '4' : '3'}. 근무조정(사용) 수기 신청</span>
+            <span className="fa-small fa-mute">시간 박스 클릭·드래그(30분 단위) · 점심 12~13시 자동 제외</span>
           </h4>
           {c.adjs.length > 0 && (
             <div className="fa-req-list">
@@ -367,7 +457,7 @@ export function DayDetailModal({
                     <span className={`fa-badge ${a.status === 'approved' ? 'blue' : 'wait'}`}>
                       {a.status === 'approved' ? '승인완료' : a.status === 'cancel_pending' ? '취소대기' : '승인대기'}
                     </span>{' '}
-                    <b>-{fh(a.hours)}h</b> ({a.slot === 'am' ? '오전' : a.slot === 'pm' ? '오후' : '걸침'})
+                    <b>-{fh(a.hours)}h</b> ({formatAdjSlotLabel(a)})
                     <span style={{ marginLeft: 5 }}>{a.reason || '사유 없음'}</span>
                     {a.status === 'cancel_pending' && (
                       <div className="fa-small" style={{ color: 'var(--amber)', marginTop: 3 }}>
@@ -438,32 +528,142 @@ export function DayDetailModal({
           )}
 
           {c.shortfall > 0 && (
-            <p className="fa-small" style={{ color: 'var(--red)', fontWeight: 700, marginBottom: 6 }}>
+            <p className="fa-small" style={{ color: 'var(--red)', fontWeight: 700, marginBottom: 4 }}>
               캡스 기준 약 {fh(c.shortfall)}시간 부족 감지{' '}
-              <button type="button" className="fa-btn sm" onClick={() => setSelH(c.shortfall)}>
-                부족분 {fh(c.shortfall)}h 채우기
+              <button
+                type="button"
+                className="fa-btn sm"
+                onClick={() =>
+                  setSelectedStarts(
+                    suggestShortfallSlotStarts({
+                      sch: c.sch,
+                      leaves: c.leaves,
+                      adjs: c.adjs,
+                      effIn: c.effIn,
+                      effOut: c.effOut,
+                      shortfall: c.shortfall,
+                      disabledSet: disabledSlotSet,
+                    })
+                  )
+                }
+              >
+                부족분 {fh(c.shortfall)}h 자동 선택
               </button>
             </p>
           )}
 
-          <div className="fa-field-row">
-            <label className="fa-label">
-              시간대
-              <select className="fa-select" value={adjSlot} onChange={(e) => setAdjSlot(e.target.value)}>
-                <option value="am">오전(늦게 출근)</option>
-                <option value="pm">오후(일찍 퇴근)</option>
-                <option value="all">오전·오후 걸침</option>
-              </select>
-            </label>
-          </div>
-          <div className="fa-step-btns">
-            {[0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 8].map((h) => (
-              <button key={h} type="button" className={h === selH ? 'on' : ''} onClick={() => setSelH(h)}>
-                {fh(h)}h
+          {(() => {
+            const hourGroups = [];
+            for (const sl of workSlots) {
+              const last = hourGroups[hourGroups.length - 1];
+              if (last && last.hour === sl.hour) last.span += 1;
+              else hourGroups.push({ hour: sl.hour, span: 1 });
+            }
+            const colTemplate = `repeat(${workSlots.length}, minmax(0, 1fr))`;
+            const selectedSet = new Set(selectedStarts);
+            const activeSlotMap = new Map();
+            workSlots.forEach((sl) => {
+              if (!sl.isLunch && selectedSet.has(sl.startMin)) activeSlotMap.set(sl.startMin, true);
+            });
+
+            return (
+              <div className="fa-slot-scroll">
+                <div className="fa-slot-picker" onMouseLeave={() => setHoverSlotStart(null)}>
+                  <div className="fa-slot-hours" style={{ gridTemplateColumns: colTemplate }}>
+                    {hourGroups.map((hg, idx) => (
+                      <div key={`${hg.hour}-${idx}`} className="fa-slot-hour" style={{ gridColumn: `span ${hg.span}` }}>
+                        {hg.hour}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="fa-slot-cells" style={{ gridTemplateColumns: colTemplate }}>
+                    {workSlots.map((sl, idx) => {
+                      const covered = coveredSlotMap.get(sl.startMin);
+                      const disabled = sl.isLunch || Boolean(covered);
+                      const isSel = activeSlotMap.has(sl.startMin);
+                      const prevSl = idx > 0 ? workSlots[idx - 1] : null;
+                      const isBlockStart = isSel && (!prevSl || !activeSlotMap.has(prevSl.startMin));
+                      const nextSl = idx + 1 < workSlots.length ? workSlots[idx + 1] : null;
+                      const isHourEnd = nextSl && nextSl.hour !== sl.hour;
+                      const isHovered = hoverSlotStart === sl.startMin;
+
+                      return (
+                        <button
+                          key={sl.startMin}
+                          type="button"
+                          disabled={disabled}
+                          aria-pressed={isSel}
+                          aria-label={`${sl.label}${sl.isLunch ? ' (점심시간)' : covered ? ` (${covered.label})` : ''}`}
+                          className={[
+                            'fa-slot-cell',
+                            isHourEnd ? 'hour-end' : '',
+                            sl.isLunch ? 'is-lunch' : '',
+                            covered?.kind === 'leave' ? 'is-covered-leave' : '',
+                            covered?.kind === 'adj' ? 'is-covered-adj' : '',
+                            isSel ? 'is-selected' : '',
+                            isBlockStart ? 'is-block-start' : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' ')}
+                          onMouseEnter={() => setHoverSlotStart(sl.startMin)}
+                          onFocus={() => setHoverSlotStart(sl.startMin)}
+                          onBlur={() => setHoverSlotStart(null)}
+                          onPointerDown={(e) => {
+                            if (disabled) return;
+                            e.preventDefault();
+                            const shouldSelect = !selectedSet.has(sl.startMin);
+                            dragRef.current = { active: true, mode: shouldSelect };
+                            setSlotSelected(sl.startMin, shouldSelect);
+                            setHoverSlotStart(sl.startMin);
+                          }}
+                          onPointerEnter={() => {
+                            setHoverSlotStart(sl.startMin);
+                            if (!disabled && dragRef.current?.active) {
+                              setSlotSelected(sl.startMin, dragRef.current.mode);
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (disabled) return;
+                            if (e.key === ' ' || e.key === 'Enter') {
+                              e.preventDefault();
+                              setSlotSelected(sl.startMin, !selectedSet.has(sl.startMin));
+                            }
+                          }}
+                        >
+                          {sl.isLunch ? '점심' : covered ? covered.label : null}
+                          {isHovered && (
+                            <span className="fa-slot-pill">
+                              {sl.label}
+                              {sl.isLunch ? ' (점심)' : covered ? ` (${covered.label})` : ''}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          <div className="fa-slot-summary">
+            <span>
+              {selH > 0 ? (
+                <>
+                  선택 시간: <b style={{ color: 'var(--blue)' }}>{adjTimeRange}</b> (<b>{fh(selH)}h</b>)
+                </>
+              ) : (
+                <span className="fa-mute">위 시간표에서 조정할 30분 박스를 클릭하거나 드래그해 선택하세요.</span>
+              )}
+            </span>
+            {selH > 0 && (
+              <button type="button" className="fa-btn sm" onClick={() => setSelectedStarts([])}>
+                선택 초기화
               </button>
-            ))}
+            )}
           </div>
-          <p className="fa-small" style={{ margin: '4px 0' }}>
+
+          <p className="fa-small" style={{ margin: '6px 0 4px' }}>
             사용 후 예상 잔여:{' '}
             <b style={{ color: afterBal < 0 ? 'var(--red)' : 'var(--blue)' }}>
               {fh(rs.bal)}h → {fh(afterBal)}h
@@ -483,8 +683,8 @@ export function DayDetailModal({
             <button
               type="button"
               className="fa-btn primary"
-              disabled={busy}
-              onClick={() => runBusy(() => onSubmitAdj(member, date, adjSlot, selH, adjReason, rs.bal))}
+              disabled={busy || selH <= 0}
+              onClick={() => runBusy(() => onSubmitAdj(member, date, adjSlot, selH, adjReason, rs.bal, adjTimeRange))}
             >
               {db.settings?.approvalMode === 'auto' && afterBal >= 0 ? '즉시 사용' : '조정 사용 요청'}
             </button>
@@ -494,7 +694,7 @@ export function DayDetailModal({
 
       <div className="fa-modal-box">
         <h4>
-          <span>5. 날짜 메모</span>
+          <span>{isLead ? '5' : '4'}. 날짜 메모</span>
           <span className="fa-small fa-mute">팀 근태 마우스오버 · 모아보기에 함께 표시</span>
         </h4>
         {canEdit ? (
@@ -558,7 +758,7 @@ export function CancelAdjModal({ db, adj, member, today, onClose, onConfirmCance
           <b>{member?.name}</b>
           <span className="fa-nw">{adj.date}</span>
           <span className="fa-badge blue">
-            -{fh(adj.hours)}h ({adj.slot === 'am' ? '오전' : adj.slot === 'pm' ? '오후' : '걸침'})
+            -{fh(adj.hours)}h ({formatAdjSlotLabel(adj)})
           </span>
         </div>
         <div className="fa-small fa-mute" style={{ marginTop: 4 }}>
@@ -650,7 +850,7 @@ export function PeriodScheduleModal({ db, actor, activeTeamId, today, onClose, o
             세부 대상
             <select className="fa-select" value={targetId} onChange={(e) => setTargetId(e.target.value)}>
               {targetType === 'member' &&
-                (db.members || []).map((m) => (
+                (isLead ? db.members || [] : [actor]).map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name} ({m.dept})
                   </option>

@@ -13,6 +13,7 @@ import {
   ds,
   expiringForLead,
   fh,
+  formatAdjSlotLabel,
   getDayKind,
   getHolidayNameFromMaps,
   highBalanceForLead,
@@ -422,7 +423,7 @@ export function MyAttendanceView({
         reqType: 'adj',
         kind: '조정 사용',
         date: x.date,
-        detail: `-${fh(x.hours)}h (${x.slot === 'am' ? '오전' : x.slot === 'pm' ? '오후' : '걸침'})`,
+        detail: `-${fh(x.hours)}h (${formatAdjSlotLabel(x)})`,
         reason: x.status === 'cancel_pending' ? `[취소사유] ${x.cancelReason || ''} (기존: ${x.reason})` : x.reason,
         status: x.status,
       })),
@@ -670,9 +671,11 @@ export function MyAttendanceView({
               <span className="fa-badge red">누락·부족</span>
             </div>
           </div>
-          <button type="button" className="fa-btn primary" onClick={onOpenPeriod}>
-            근무시간 기간 변경 (한 달 등)
-          </button>
+          {isLead && (
+            <button type="button" className="fa-btn primary" onClick={onOpenPeriod}>
+              근무시간 기간 변경 (한 달 등)
+            </button>
+          )}
         </div>
 
         <div className="fa-cal-shell">
@@ -1656,7 +1659,9 @@ export function OvertimeView({
                             {a.date}
                           </td>
                           <td className="fa-nw" data-label="요청">
-                            <span className="fa-badge blue">사용 -{fh(a.hours)}h</span>
+                            <span className="fa-badge blue">
+                              사용 -{fh(a.hours)}h · {formatAdjSlotLabel(a)}
+                            </span>
                           </td>
                           <td data-label="사유">{a.reason}</td>
                           <td className="fa-nw m-actions" data-label="처리">

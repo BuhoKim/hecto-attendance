@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import EmployeePhoto from './EmployeePhoto';
-import { canViewOvertimeMenu, canViewManualApprovalMenu } from '../lib/overtimeRules';
+import { canViewOvertimeMenu, canViewManualApprovalMenu, isExecutivePosition } from '../lib/overtimeRules';
 import {
   LayoutDashboard,
   CalendarDays,
@@ -22,20 +22,22 @@ const MOBILE_PRIMARY_TABS = [
   { key: 'DASHBOARD', label: '대시보드', icon: LayoutDashboard, href: '/?tab=DASHBOARD' },
   { key: 'MONTHLY', label: '근태보고', icon: CalendarDays, href: '/?tab=MONTHLY', leaderOnly: true },
   { key: 'TRACKER', label: '트래커', icon: Calendar, href: '/?tab=TRACKER' },
-  // { key: 'EMPLOYEES', label: '일정관리', icon: Users, href: '/?tab=EMPLOYEES', leaderOnly: true },
   { key: 'MORE', label: '더보기', icon: MoreHorizontal, href: null },
 ];
 
 const MOBILE_MORE_ITEMS = [
   { key: 'LEAVES', label: '연차 현황', icon: CalendarDays, href: '/?tab=LEAVES', category: '일반' },
-  { key: 'ICAL_SUBSCRIPTIONS', label: '캘린더 링크 생성', icon: CalendarDays, href: '/admin/ical-subscriptions', category: '부서', leaderOnly: true },
-  { key: 'OVERTIME', label: '초과근무 관리', icon: Clock, href: '/?tab=OVERTIME', category: '부서', leaderOnly: true },
+  { key: 'FIELD_ATTENDANCE', label: '외부사업 근태·조정', icon: Clock, href: '/admin/field-attendance', category: '일반' },
+  { key: 'TEAM_TAXI_AUDIT', label: '팀원 택시 소명 내역', icon: CarTaxiFront, href: '/team/taxi-audit', category: '부서', leaderOnly: true },
+  { key: 'TEAM_TAXI_REPORT', label: '카카오T 이용 분석', icon: CarTaxiFront, href: '/team/taxi-report', category: '부서', leaderOnly: true },
+  { key: 'ATTENDANCE_RECORDS', label: '출입기록 조회 및 조정', icon: Clock, href: '/attendance-records', category: '부서', leaderOnly: true },
   { key: 'MANUAL_APPROVAL', label: '수동 요청 내역', icon: CheckCircle, href: '/?tab=MANUAL_APPROVAL', category: '부서', leaderOnly: true },
+  { key: 'OVERTIME', label: '초과근무 관리', icon: Clock, href: '/?tab=OVERTIME', category: '부서', leaderOnly: true },
   { key: 'ATTENDANCE_EXPORT', label: '근태기록 저장', icon: Download, href: '/?tab=ATTENDANCE_EXPORT', category: '관리자', adminOnly: true },
   { key: 'TAXI_AUDIT', label: '택시 소명관리', icon: CarTaxiFront, href: '/admin/taxi-audit', category: '관리자', adminOnly: true },
   { key: 'EMPLOYEE_ADMIN', label: '직원 관리', icon: Users, href: '/admin/employees', category: '관리자', adminOnly: true },
-  { key: 'FIELD_ATTENDANCE', label: '외부사업 근태·조정', icon: Clock, href: '/admin/field-attendance', category: '관리자', adminOnly: true },
   { key: 'TERMINAL_ATTENDANCE', label: '석식 출입 조회', icon: Clock, href: '/admin/terminal-attendance', category: '관리자', adminOnly: true },
+  { key: 'NAVER_CALENDARS', label: '네이버웍스 캘린더', icon: CalendarDays, href: '/admin/naver-calendars', category: '관리자', adminOnly: true },
 ];
 
 export default function MobileBottomNav({
@@ -47,9 +49,10 @@ export default function MobileBottomNav({
   onLogout,
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
+  const canSeeLeader = isAdmin || isLeader || isExecutivePosition(profile?.position);
 
   const visiblePrimary = MOBILE_PRIMARY_TABS.filter((tab) => {
-    if (tab.leaderOnly && !isAdmin && !isLeader) return false;
+    if (tab.leaderOnly && !canSeeLeader) return false;
     return true;
   });
 
@@ -65,12 +68,12 @@ export default function MobileBottomNav({
 
   const visibleMore = MOBILE_MORE_ITEMS.filter((item) => {
     if (item.adminOnly && !isAdmin) return false;
-    if (item.leaderOnly && !isAdmin && !isLeader) return false;
+    if (item.leaderOnly && !canSeeLeader) return false;
     const userDept = profile?.dept || profile?.team || '';
-    if (item.key === 'OVERTIME' && !canViewOvertimeMenu({ isAdmin, isLeader, dept: userDept, position: profile?.position })) {
+    if (item.key === 'OVERTIME' && !canViewOvertimeMenu({ isAdmin, isLeader: canSeeLeader, dept: userDept, position: profile?.position })) {
       return false;
     }
-    if (item.key === 'MANUAL_APPROVAL' && !canViewManualApprovalMenu({ isAdmin, isLeader, dept: userDept, position: profile?.position })) {
+    if (item.key === 'MANUAL_APPROVAL' && !canViewManualApprovalMenu({ isAdmin, isLeader: canSeeLeader, dept: userDept, position: profile?.position })) {
       return false;
     }
     // Don't show items already in primary tabs

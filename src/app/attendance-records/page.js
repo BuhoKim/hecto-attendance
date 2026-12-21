@@ -2,8 +2,10 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Image from 'next/image';
 import { Moon, RefreshCw, RotateCcw, Save, Search, Sun } from 'lucide-react';
 import AppSidebar from '../../components/AppSidebar';
+import MobileBottomNav from '../../components/MobileBottomNav';
 import { formatClockTime } from '../../lib/clock';
 import { getMainSidebarItems, sidebarActionIcons } from '../../lib/sidebarConfig';
 import { isAdminRole, isExecutivePosition, isLeaderPosition } from '../../lib/roleUtils';
@@ -367,6 +369,26 @@ export default function AttendanceRecordsPage() {
         version="v2.1.0"
       />
 
+      <div className="mobile-header">
+        <Image
+          src="/HQ.png"
+          alt="HECTO"
+          width={120}
+          height={32}
+          className="mobile-header__logo"
+          priority
+          style={{ objectFit: 'contain' }}
+        />
+        <div className="mobile-header__actions">
+          <button className="icon-btn" onClick={loadLogs} title={COPY.loadButton}>
+            <RefreshCw style={{ width: 15, height: 15 }} />
+          </button>
+          <button className="icon-btn" onClick={toggleTheme} title={theme === 'dark' ? DASHBOARD_COPY.lightModeTooltip : DASHBOARD_COPY.darkModeTooltip}>
+            {theme === 'dark' ? <Sun style={{ width: 15, height: 15 }} /> : <Moon style={{ width: 15, height: 15 }} />}
+          </button>
+        </div>
+      </div>
+
       <main className="main-content">
         <div className="top-bar">
           <div>
@@ -567,6 +589,32 @@ export default function AttendanceRecordsPage() {
           </div>
         </div>
       </main>
+
+      <MobileBottomNav
+        activeTab="ATTENDANCE_RECORDS"
+        onNavigate={(href) => { if (href) router.push(href); }}
+        isAdmin={profile.isAdmin}
+        isLeader={isLeaderPosition(profile.position) || isExecutivePosition(profile.position)}
+        profile={mounted ? {
+          empNo: profile.empNo,
+          name: profile.name || '',
+          rank: profile.rank || '',
+          team: profile.team || '',
+          dept: profile.team || '',
+          position: profile.position || '',
+        } : {}}
+        onLogout={async () => {
+          await fetch('/api/auth/logout', { method: 'POST' });
+          localStorage.removeItem('user-is-admin');
+          localStorage.removeItem('user-position');
+          localStorage.removeItem('user-emp-no');
+          localStorage.removeItem('user-name');
+          localStorage.removeItem('user-rank');
+          localStorage.removeItem('user-login-id');
+          localStorage.removeItem('user-team');
+          router.push('/login');
+        }}
+      />
     </div>
   );
 }

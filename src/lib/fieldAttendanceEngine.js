@@ -50,6 +50,138 @@ export const toMin = (hm) => {
   return h * 60 + m;
 };
 
+export const minToHm = (min) => `${pad2(Math.floor(min / 60) % 24)}:${pad2(min % 60)}`;
+
+export function parseAdjReason(rawReason) {
+  const raw = String(rawReason || '').trim();
+  const m = raw.match(/^\[시간:([^\]]+)\]\s*(.*)$/);
+  if (!m) return { timeRange: '', reason: raw };
+  return { timeRange: m[1].trim(), reason: m[2].trim() };
+}
+
+export function formatAdjReasonWithRange(reason, timeRange) {
+  const { reason: cleanReason } = parseAdjReason(reason);
+  const tr = String(timeRange || '').trim();
+  if (!tr) return cleanReason;
+  return cleanReason ? `[시간:${tr}] ${cleanReason}` : `[시간:${tr}]`;
+}
+
+export function formatAdjSlotLabel(adj) {
+  if (adj?.timeRange) return adj.timeRange;
+  if (adj?.slot === 'am') return '오전';
+  if (adj?.slot === 'pm') return '오후';
+  return '걸침';
+}
+
+export function buildWorkSlotsForSchedule(sch) {
+  const startMin = toMin(sch?.inTime || '10:00');
+  let endMin = toMin(sch?.outTime || '19:00');
+  if (startMin == null || endMin == null) return [];
+  if (endMin <= startMin) endMin += 1440;
+  const hasLunch = endMin - startMin > 300 && startMin < 780 && endMin > 720;
+  const slots = [];
+  for (let m = startMin; m + 30 <= endMin; m += 30) {
+    const end = m + 30;
+    const isLunch = hasLunch && m >= 720 && end <= 780;
+    const startStr = minToHm(m);
+    const endStr = minToHm(end);
+    slots.push({
+      startMin: m,
+      endMin: end,
+      startStr,
+      endStr,
+      label: `${startStr}~${endStr}`,
+      hour: Math.floor(m / 60) % 24,
+      isLunch,
+    });
+  }
+  return slots;
+}
+
+export function parseTimeRangesToIntervals(timeRange, sch) {
+  const baseStart = toMin(sch?.inTime || '10:00') ?? 600;
+  const out = [];
+  for (const part of String(timeRange || '').split(',')) {
+    const m = part.trim().match(/^(\d{1,2}:\d{2})\s*~\s*(\d{1,2}:\d{2})$/);
+    if (!m) continue;
+    let s = toMin(m[1]);
+    let e = toMin(m[2]);
+    if (s == null || e == null) continue;
+    if (s < baseStart - 60) s += 1440;
+    if (e <= s) e += 1440;
+    out.push([s, e]);
+  }
+  return out;
+}
+
+export function summarizeSelectedSlots(slots, selectedStarts, sch) {
+  const selSet = selectedStarts instanceof Set ? selectedStarts : new Set(selectedStarts || []);
+  const picked = slots.filter((s) => !s.isLunch && selSet.has(s.startMin));
+  if (!picked.length) return { hours: 0, slot: 'pm', timeRange: '', picked: [] };
+
+  const ranges = [];
+  let segStart = picked[0];
+  let segEnd = picked[0];
+  for (let i = 1; i < picked.length; i += 1) {
+    const cur = picked[i];
+    if (cur.startMin === segEnd.endMin) {
+      segEnd = cur;
+    } else {
+      ranges.push(`${segStart.startStr}~${segEnd.endStr}`);
+      segStart = cur;
+      segEnd = cur;
+    }
+  }
+  ranges.push(`${segStart.startStr}~${segEnd.endStr}`);
+
+  const hasLunch = slots.some((s) => s.isLunch);
+  const firstMin = slots[0]?.startMin ?? (toMin(sch?.inTime || '10:00') ?? 600);
+  const lastMin = slots[slots.length - 1]?.endMin ?? firstMin + 540;
+  const amLimit = hasLunch ? 720 : (firstMin + lastMin) / 2;
+  const pmLimit = hasLunch ? 780 : (firstMin + lastMin) / 2;
+  const allAm = picked.every((s) => s.endMin <= amLimit);
+  const allPm = picked.every((s) => s.startMin >= pmLimit);
+
+  return {
+    hours: picked.length * 0.5,
+    slot: allAm ? 'am' : allPm ? 'pm' : 'all',
+    timeRange: ranges.join(', '),
+    picked,
+  };
+}
+
+export function suggestShortfallSlotStarts({ sch, leaves = [], adjs = [], effIn, effOut, shortfall = 0, disabledSet = new Set() }) {
+  if (!sch || shortfall <= 0) return [];
+  const slots = buildWorkSlotsForSchedule(sch).filter((s) => !s.isLunch && !disabledSet.has(s.startMin));
+  if (!slots.length) return [];
+  const needCount = Math.min(slots.length, Math.max(1, Math.round(shortfall * 2)));
+
+  const amLeave = leaves.filter((l) => l.slot === 'am').reduce((s, l) => s + Number(l.hours || 0), 0);
+  const pmLeave = leaves.filter((l) => l.slot === 'pm').reduce((s, l) => s + Number(l.hours || 0), 0);
+  const amAdj = adjs.filter((a) => a.slot === 'am').reduce((s, a) => s + Number(a.hours || 0), 0);
+  const pmAdj = adjs.filter((a) => a.slot === 'pm').reduce((s, a) => s + Number(a.hours || 0), 0);
+
+  const baseStart = toMin(sch.inTime);
+  let baseEnd = toMin(sch.outTime);
+  if (baseStart != null && baseEnd != null && baseEnd <= baseStart) baseEnd += 1440;
+  const inM = effIn ? toMin(effIn) : null;
+  let outM = effOut ? toMin(effOut) : null;
+  if (inM != null && outM != null && outM <= inM) outM += 1440;
+
+  const amMiss = baseStart != null && inM != null ? Math.max(0, inM - (baseStart + (amLeave + amAdj) * 60)) : 0;
+  const pmMiss = baseEnd != null && outM != null ? Math.max(0, baseEnd - (pmLeave + pmAdj) * 60 - outM) : 0;
+
+  if (amMiss > 10 && pmMiss <= 10) {
+    return slots.slice(0, needCount).map((s) => s.startMin);
+  }
+  if (amMiss > 10 && pmMiss > 10) {
+    const amNeed = Math.min(slots.length, Math.ceil(amMiss / 30));
+    const pmNeed = Math.min(slots.length - amNeed, Math.max(0, needCount - amNeed));
+    return [...slots.slice(0, amNeed), ...slots.slice(slots.length - pmNeed)].map((s) => s.startMin);
+  }
+  return slots.slice(slots.length - needCount).map((s) => s.startMin);
+}
+
 export const fh = (n) => {
   const v = Math.round((Number(n) || 0) * 10) / 10;
   return Number.isInteger(v) ? `${v}.0` : v.toFixed(1);
@@ -323,9 +455,28 @@ function computeDayOtAndShortfall({ db, kind, active, sch, leaves, adjs, effIn, 
     if (baseEnd != null && baseStart != null) {
       if (baseEnd <= baseStart) baseEnd += 1440;
       const pmLeave = leaves.filter((l) => l.slot === 'pm').reduce((s, l) => s + Number(l.hours || 0), 0);
-      const pmAdj = adjs.filter((a) => a.slot === 'pm').reduce((s, a) => s + Number(a.hours || 0), 0);
       const amLeave = leaves.filter((l) => l.slot === 'am').reduce((s, l) => s + Number(l.hours || 0), 0);
-      const amAdj = adjs.filter((a) => a.slot === 'am').reduce((s, a) => s + Number(a.hours || 0), 0);
+      let pmAdj = 0;
+      let amAdj = 0;
+      for (const a of adjs) {
+        if (a.slot === 'am') {
+          amAdj += Number(a.hours || 0);
+        } else if (a.slot === 'pm') {
+          pmAdj += Number(a.hours || 0);
+        } else if (a.timeRange) {
+          const ivs = parseTimeRangesToIntervals(a.timeRange, sch);
+          for (const [s, e] of ivs) {
+            if (s <= baseStart + amLeave * 60) {
+              const amOverlap = Math.max(0, Math.min(e, 720) - s);
+              amAdj += amOverlap / 60;
+            }
+            if (e >= baseEnd - pmLeave * 60) {
+              const pmOverlap = Math.max(0, e - Math.max(s, 780));
+              pmAdj += pmOverlap / 60;
+            }
+          }
+        }
+      }
       let outM = toMin(effOut);
       const inM = toMin(effIn);
       if (outM != null && inM != null) {
@@ -440,12 +591,12 @@ export function calcDayForMember(db, member, d, today) {
   const ovReason = (db.dayOverrides?.[member.id] || {})[d]?.reason || '';
   const noteLines = [
     ...adjs
-      .filter((a) => a.reason || a.cancelReason)
+      .filter((a) => a.reason || a.cancelReason || a.timeRange)
       .map(
         (a) =>
-          `[${a.status === 'approved' ? '조정승인' : a.status === 'cancel_pending' ? '취소요청' : '조정대기'} -${fh(a.hours)}h] ${
-            a.status === 'cancel_pending' ? a.cancelReason || a.reason : a.reason
-          }`
+          `[${a.status === 'approved' ? '조정승인' : a.status === 'cancel_pending' ? '취소요청' : '조정대기'} -${fh(a.hours)}h${
+            a.timeRange ? ` · ${a.timeRange}` : ''
+          }] ${a.status === 'cancel_pending' ? a.cancelReason || a.reason : a.reason}`
       ),
     ...(appeal?.reason
       ? [

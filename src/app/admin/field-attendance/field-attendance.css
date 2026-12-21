@@ -1139,7 +1139,18 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
 .fa-shell.is-mobile .fa-kpi-value small { font-size: 11px; }
 .fa-shell.is-mobile .fa-card { padding: 12px 10px; border-radius: 16px; gap: 10px; }
 .fa-shell.is-mobile .fa-two-col { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.fa-shell.is-mobile .fa-subnav-row .fa-filter-tabs.fa-top-tabs { display: none; }
+.fa-shell.is-mobile .fa-subnav-row .fa-filter-tabs.fa-top-tabs {
+  display: flex;
+  width: 100%;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.fa-shell.is-mobile .fa-subnav-row .fa-filter-tabs.fa-top-tabs .fa-filter-tab {
+  flex: 1 0 auto;
+  justify-content: center;
+  padding: 7px 10px;
+  font-size: 12.5px;
+}
 .fa-shell.is-mobile .fa-cal-head, .fa-shell.is-mobile .fa-cal-week { grid-template-columns: repeat(7, minmax(0, 1fr)) 42px; }
 .fa-shell.is-mobile .fa-cal-head { font-size: 11px; padding: 7px 0; }
 .fa-shell.is-mobile .fa-day-cell { min-height: 54px; padding: 4px 2px; gap: 3px; }
@@ -1258,3 +1269,162 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
   color: #fff;
 }
 .fa-mob-nav-pill.amber { background: var(--amber); color: #111; }
+
+/* Time-slot box picker (30-minute timeline for adjustment usage) */
+.fa-slot-scroll {
+  width: 100%;
+  overflow-x: auto;
+  padding-bottom: 34px;
+  margin-top: 6px;
+}
+
+.fa-slot-picker {
+  position: relative;
+  min-width: 520px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-card);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-y;
+}
+
+.fa-slot-hours {
+  display: grid;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-card-2);
+  border-radius: 10px 10px 0 0;
+}
+
+.fa-slot-hour {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  border-right: 1px solid var(--border);
+}
+
+.fa-slot-hour:last-child { border-right: none; }
+
+.fa-slot-cells {
+  display: grid;
+  position: relative;
+  border-radius: 0 0 10px 10px;
+  overflow: visible;
+}
+
+.fa-slot-cell {
+  position: relative;
+  height: 44px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-right: 1px dashed rgba(148, 163, 184, 0.25);
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-3);
+  transition: background-color 0.1s ease;
+}
+
+.fa-slot-cell.hour-end {
+  border-right: 1px solid var(--border);
+}
+
+.fa-slot-cell:last-child {
+  border-right: none;
+}
+
+.fa-slot-cell:hover:not(:disabled) {
+  background: rgba(59, 130, 246, 0.10);
+}
+
+.fa-slot-cell.is-selected {
+  background: rgba(59, 130, 246, 0.20);
+  box-shadow: inset 0 2px 0 #3b82f6, inset 0 -2px 0 #3b82f6;
+}
+
+[data-theme="light"] .fa-slot-cell.is-selected {
+  background: #dbeafe;
+  box-shadow: inset 0 2px 0 #2563eb, inset 0 -2px 0 #2563eb;
+}
+
+.fa-slot-cell.is-selected.is-block-start {
+  border-left: 3px solid #3b82f6;
+}
+
+[data-theme="light"] .fa-slot-cell.is-selected.is-block-start {
+  border-left: 3px solid #2563eb;
+}
+
+.fa-slot-cell.is-lunch {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(148, 163, 184, 0.08),
+    rgba(148, 163, 184, 0.08) 4px,
+    transparent 4px,
+    transparent 8px
+  );
+  cursor: not-allowed;
+  color: var(--text-3);
+}
+
+.fa-slot-cell.is-covered-leave {
+  background: rgba(77, 182, 201, 0.16);
+  cursor: not-allowed;
+  color: var(--cyan);
+}
+
+.fa-slot-cell.is-covered-adj {
+  background: rgba(201, 150, 75, 0.16);
+  cursor: not-allowed;
+  color: var(--amber);
+}
+
+.fa-slot-pill {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--bg-card);
+  color: var(--text-1);
+  border: 1px solid var(--border-hover);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 5;
+}
+
+[data-theme="light"] .fa-slot-pill {
+  background: #ffffff;
+  color: #1e293b;
+  border-color: #e2e8f0;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.14);
+}
+
+.fa-slot-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}

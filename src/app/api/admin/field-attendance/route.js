@@ -16,9 +16,6 @@ export async function GET(request) {
     if (!session) {
       return NextResponse.json({ error: '로그인이 필요합니다.' }, { status: 401 });
     }
-    if (!session.isAdmin) {
-      return NextResponse.json({ error: '관리자 메뉴 테스트 권한이 필요합니다.' }, { status: 403 });
-    }
 
     const { searchParams } = new URL(request.url);
     const month = searchParams.get('month') || '';
@@ -61,18 +58,16 @@ export async function POST(request) {
     if (!session) {
       return NextResponse.json({ error: '로그인이 필요합니다.' }, { status: 401 });
     }
-    if (!session.isAdmin) {
-      return NextResponse.json({ error: '관리자 메뉴 테스트 권한이 필요합니다.' }, { status: 403 });
-    }
 
     const body = await request.json();
     const result = await executeFieldAttendanceAction(session, body);
     return NextResponse.json(result);
   } catch (err) {
     console.error('[Admin Field Attendance POST]', err);
+    const status = Number(err?.status) === 403 ? 403 : 500;
     return NextResponse.json(
       { error: publicErrorMessage(err, '처리 중 오류가 발생했습니다.') },
-      { status: 500 }
+      { status }
     );
   }
 }

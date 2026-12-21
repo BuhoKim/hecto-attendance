@@ -3,13 +3,18 @@ import assert from 'node:assert/strict';
 import {
   addDays,
   addMonths,
+  buildWorkSlotsForSchedule,
   calcDayForMember,
   calcProjectedOtForTimes,
   curRound,
   expiringForLead,
+  formatAdjReasonWithRange,
   highBalanceForLead,
   nextRound,
+  parseAdjReason,
   roundStatsForMember,
+  suggestShortfallSlotStarts,
+  summarizeSelectedSlots,
 } from './fieldAttendanceEngine.js';
 
 const baseDb = () => ({
@@ -229,4 +234,38 @@ test('manualAdjustments apply by roundStart and coexist with 2027-01-01 Round 1 
   assert.equal(st2027.used, 0);
   assert.equal(st2027.manual, 3.5);
   assert.equal(st2027.bal, 3.5);
+});
+
+test('time-box slot builder, summarizer, reason parser, and shortfall suggestion handle lunch and contiguous ranges', () => {
+  const sch = { inTime: '10:00', outTime: '19:00' };
+  const slots = buildWorkSlotsForSchedule(sch);
+  assert.equal(slots.length, 18); // 9h span = 18 half-hour slots
+  assert.equal(slots.filter((s) => s.isLunch).length, 2); // 12:00~12:30, 12:30~13:00
+  assert.equal(slots.filter((s) => !s.isLunch).length, 16); // 8.0h working
+
+  // Select 10:00~11:00 (2 slots)
+  const am = summarizeSelectedSlots(slots, [600, 630], sch);
+  assert.equal(am.hours, 1.0);
+  assert.equal(am.slot, 'am');
+  assert.equal(am.timeRange, '10:00~11:00');
+
+  // Select spanning lunch: 11:30~12:00 and 13:00~14:00 (plus accidentally included lunch 12:00) -> lunch excluded
+  const span = summarizeSelectedSlots(slots, [690, 720, 780, 810], sch);
+  assert.equal(span.hours, 1.5);
+  assert.equal(span.slot, 'all');
+  assert.equal(span.timeRange, '11:30~12:00, 13:00~14:00');
+
+  // Reason round-trip
+  const stored = formatAdjReasonWithRange('병원 진료', am.timeRange);
+  assert.equal(stored, '[시간:10:00~11:00] 병원 진료');
+  assert.deepEqual(parseAdjReason(stored), { timeRange: '10:00~11:00', reason: '병원 진료' });
+  assert.equal(formatAdjReasonWithRange(stored, '10:00~11:30'), '[시간:10:00~11:30] 병원 진료');
+
+  // Shortfall suggestion for late arrival (10:55 in, 19:00 out -> 1.0h AM)
+  const amSug = suggestShortfallSlotStarts({ sch, effIn: '10:55', effOut: '19:00', shortfall: 1.0 });
+  assert.deepEqual(amSug, [600, 630]);
+
+  // Shortfall suggestion for early leave (10:00 in, 17:05 out -> 2.0h PM)
+  const pmSug = suggestShortfallSlotStarts({ sch, effIn: '10:00', effOut: '17:05', shortfall: 2.0 });
+  assert.deepEqual(pmSug, [1020, 1050, 1080, 1110]);
 });

@@ -17,6 +17,7 @@ import { getKstDateKey, getKstDateTimeKey, getKstMonthKey, shiftKstDateKey } fro
 import { isExternalBusinessDept, normalizeEmpNoKey } from './dashboardUtils';
 import { buildFallbackHolidayMap } from './holidayFallback.mjs';
 import { isLeaderPosition, isExecutivePosition, isAdminRole } from './roleUtils';
+import { getFieldActionPermissionError } from './fieldAttendanceAuth';
 import { getLeaveMeta, getLeaveDisplayLabel } from './leaveRules';
 import {
   TWO_HOUR_LEAVE_CODES,
@@ -39,7 +40,9 @@ import {
   FIELD_TEAMS,
   addDays,
   addMonths,
+  formatAdjReasonWithRange,
   normalizeTeamKey,
+  parseAdjReason,
 } from './fieldAttendanceEngine';
 
 const PAYLOAD_CACHE_TTL_MS = 60 * 1000;
@@ -1040,19 +1043,23 @@ export async function loadFieldAttendancePayload(
   });
 
   // Map field adj requests + merge overrideDeductions where no field adj exists
-  const adjRequests = (fieldAdjRequests || []).map((r) => ({
-    id: r.id,
-    empId: empByKey.get(normalizeEmpNoKey(r.emp_no)) || String(r.emp_no).trim(),
-    date: String(r.work_date).slice(0, 10),
-    slot: r.slot || 'pm',
-    hours: Number(r.hours || 0),
-    reason: r.reason || '',
-    status: r.status || 'pending',
-    cancelReason: r.cancel_reason || '',
-    cancelAt: r.cancel_at ? String(r.cancel_at).slice(0, 10) : '',
-    by: r.decided_by || '',
-    at: String(r.created_at || r.work_date).slice(0, 10),
-  }));
+  const adjRequests = (fieldAdjRequests || []).map((r) => {
+    const parsedReason = parseAdjReason(r.reason || '');
+    return {
+      id: r.id,
+      empId: empByKey.get(normalizeEmpNoKey(r.emp_no)) || String(r.emp_no).trim(),
+      date: String(r.work_date).slice(0, 10),
+      slot: r.slot || 'pm',
+      timeRange: parsedReason.timeRange,
+      hours: Number(r.hours || 0),
+      reason: parsedReason.reason,
+      status: r.status || 'pending',
+      cancelReason: r.cancel_reason || '',
+      cancelAt: r.cancel_at ? String(r.cancel_at).slice(0, 10) : '',
+      by: r.decided_by || '',
+      at: String(r.created_at || r.work_date).slice(0, 10),
+    };
+  });
   const adjKeySet = new Set(adjRequests.filter((a) => a.status !== 'cancelled' && a.status !== 'rejected').map((a) => `${a.empId}_${a.date}`));
   overrideDeductions.forEach((od) => {
     if (!adjKeySet.has(`${od.empId}_${od.date}`)) {
@@ -1204,6 +1211,26 @@ async function runFieldAttendanceAction(session, body) {
   const action = String(body?.action || '').trim();
   const p = body?.payload || {};
   const actorName = session?.name || '관리자';
+
+  let approvalMode = 'leader';
+  let existingAdj = null;
+  if (action === 'save_adj_request') {
+    const [{ data: settingsRows }, { data: existingRows }] = await Promise.all([
+      supabase.from('sa_field_settings').select('approval_mode').eq('key', 'default').limit(1),
+      p.id
+        ? supabase.from('sa_field_adj_requests').select('id, emp_no, status').eq('id', p.id).limit(1)
+        : Promise.resolve({ data: null }),
+    ]);
+    if (settingsRows?.[0]?.approval_mode) approvalMode = settingsRows[0].approval_mode;
+    existingAdj = existingRows?.[0] || null;
+  }
+
+  const permError = getFieldActionPermissionError(session, action, p, { approvalMode, existingAdj });
+  if (permError) {
+    const err = new Error(permError);
+    err.status = 403;
+    throw err;
+  }
 
   const runFieldOp = async (tableName, fn) => {
     try {
@@ -1493,6 +1520,7 @@ async function runFieldAttendanceAction(session, body) {
 
   if (action === 'save_adj_request') {
     const id = p.id || `ar_${Date.now()}`;
+    const storedReason = formatAdjReasonWithRange(p.reason || '', p.timeRange || '');
     const res = await runFieldOp('sa_field_adj_requests', () =>
       supabase
         .from('sa_field_adj_requests')
@@ -1503,7 +1531,7 @@ async function runFieldAttendanceAction(session, body) {
             work_date: p.workDate,
             slot: p.slot || 'pm',
             hours: Number(p.hours),
-            reason: p.reason || '',
+            reason: storedReason,
             status: p.status || 'pending',
             cancel_reason: p.cancelReason || null,
             cancel_at: p.cancelAt || null,
@@ -1515,7 +1543,11 @@ async function runFieldAttendanceAction(session, body) {
         )
         .select()
     );
-    await appendFieldLog(supabase, actorName, `${p.empName || p.empNo} ${p.workDate} 근무조정 (-${p.hours}h) ${p.status}`);
+    await appendFieldLog(
+      supabase,
+      actorName,
+      `${p.empName || p.empNo} ${p.workDate} 근무조정 (-${p.hours}h${p.timeRange ? ` · ${p.timeRange}` : ''}) ${p.status}`
+    );
     return { success: true, id, fallbackLocal: !res.ok, missingTable: res.missingTable };
   }
 
