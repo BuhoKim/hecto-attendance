@@ -1597,38 +1597,13 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
   .fa-shell .fa-local-refresh, .fa-shell .fa-toolbar-actions:has(> .fa-local-refresh:only-child) { display: none; }
 }
 
-.fa-proj-roster-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 8px;
+.fa-my-proj-card {
+  padding: 12px 16px;
+  gap: 0;
 }
 
-.fa-proj-roster-item {
-  border: 1px solid var(--border);
-  background: var(--bg-card-2);
-  border-radius: 12px;
-  padding: 9px 11px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.fa-proj-roster-item.mine {
-  border-color: rgba(91, 136, 214, 0.45);
-  background: rgba(91, 136, 214, 0.08);
-}
-
-.fa-proj-roster-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.fa-proj-roster-members {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+.fa-shell.is-mobile .fa-my-proj-card {
+  padding: 10px 12px;
 }
 
 .fa-accrual-strip {

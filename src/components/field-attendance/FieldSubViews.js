@@ -398,32 +398,22 @@ export function NoticeBoard({
   );
 }
 
-function ProjectRosterCard({ db, actor, today }) {
-  const [showUnassigned, setShowUnassigned] = useState(false);
-  const [expanded, setExpanded] = useState(true);
-  const activeMembers = (db.members || []).filter((m) => m.role !== 'admin' && isActiveOn(m, today));
-  const projects = (db.projects || []).filter((p) => p.active);
+function MyProjectStatusCard({ db, actor, today }) {
+  const projects = db.projects || [];
   const mySeg = segAt(actor, today);
   const myProj = projects.find((p) => p.id === mySeg?.projectId) || null;
-  const unassigned = [];
-  const byProj = new Map(projects.map((p) => [p.id, []]));
-
-  activeMembers.forEach((m) => {
-    const s = segAt(m, today);
-    if (s?.projectId && byProj.has(s.projectId)) {
-      byProj.get(s.projectId).push({ m, teamId: s.teamId || m.dept });
-    } else {
-      unassigned.push({ m, teamId: s?.teamId || m.dept });
-    }
-  });
-
-  const shortTeam = (t = '') => String(t).replace('사업관리 ', '').trim();
+  const nextAssign = (actor?.assign || [])
+    .filter((a) => a.from && a.from > today)
+    .sort((a, b) => a.from.localeCompare(b.from))[0] || null;
+  const nextProj = nextAssign?.projectId
+    ? projects.find((p) => p.id === nextAssign.projectId) || null
+    : null;
 
   return (
-    <section className="fa-card fa-proj-roster-card">
-      <div className="fa-card-header" style={{ marginBottom: expanded ? 8 : 0 }}>
+    <section className="fa-card fa-my-proj-card">
+      <div className="fa-card-header" style={{ marginBottom: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <span className="fa-card-title" style={{ fontSize: 14 }}>프로젝트 배정 현황</span>
+          <span className="fa-card-title" style={{ fontSize: 14 }}>내 프로젝트 현황</span>
           <span className="fa-badge gray">내 소속: {mySeg?.teamId || actor.dept || '-'}</span>
           {myProj ? (
             <span className="fa-badge blue">
@@ -435,82 +425,18 @@ function ProjectRosterCard({ db, actor, today }) {
           ) : (
             <span className="fa-badge wait">내 프로젝트: 미배정</span>
           )}
-        </div>
-        <button type="button" className="fa-btn sm" onClick={() => setExpanded((v) => !v)}>
-          {expanded ? '접기 ▴' : `전체 배정 보기 (${projects.length}개) ▾`}
-        </button>
-      </div>
-
-      {expanded && (
-        <div className="fa-proj-roster-grid">
-          {projects.length === 0 ? (
-            <span className="fa-small fa-mute">등록된 활성 프로젝트가 없습니다.</span>
-          ) : (
-            projects.map((p) => {
-              const list = byProj.get(p.id) || [];
-              const isMine = myProj?.id === p.id;
-              return (
-                <div key={p.id} className={`fa-proj-roster-item ${isMine ? 'mine' : ''}`}>
-                  <div className="fa-proj-roster-head">
-                    <span className="fa-pj" style={{ '--c': p.color }}>
-                      {p.name}
-                    </span>
-                    <span className="fa-badge gray">{list.length}명</span>
-                  </div>
-                  <div className="fa-proj-roster-members">
-                    {list.length === 0 ? (
-                      <span className="fa-small fa-mute">배정 인원 없음</span>
-                    ) : (
-                      list.map(({ m, teamId }) => (
-                        <span
-                          key={m.id}
-                          className={`fa-badge ${m.id === actor.id ? 'blue' : 'gray'}`}
-                          style={{ fontSize: 11 }}
-                        >
-                          {m.name} ({shortTeam(teamId)})
-                        </span>
-                      ))
-                    )}
-                  </div>
-                </div>
-              );
-            })
+          {myProj && mySeg?.from && (
+            <span className="fa-small fa-mute">
+              배정 기간: {mySeg.from} ~ {mySeg.to || '진행 중'}
+            </span>
           )}
-          <div className="fa-proj-roster-item">
-            <div className="fa-proj-roster-head">
-              <span className="fa-small" style={{ fontWeight: 700, color: 'var(--text-2)' }}>
-                미배정
-              </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span className="fa-badge gray">{unassigned.length}명</span>
-                {unassigned.length > 0 && (
-                  <button
-                    type="button"
-                    className="fa-btn sm"
-                    style={{ minHeight: 22, padding: '1px 7px', fontSize: 11 }}
-                    onClick={() => setShowUnassigned((v) => !v)}
-                  >
-                    {showUnassigned ? '숨기기' : '명단'}
-                  </button>
-                )}
-              </div>
-            </div>
-            {showUnassigned && unassigned.length > 0 && (
-              <div className="fa-proj-roster-members">
-                {unassigned.map(({ m, teamId }) => (
-                  <span
-                    key={m.id}
-                    className={`fa-badge ${m.id === actor.id ? 'blue' : 'gray'}`}
-                    style={{ fontSize: 11 }}
-                  >
-                    {m.name} ({shortTeam(teamId)})
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
         </div>
-      )}
+        {nextAssign && (
+          <span className="fa-badge purple" style={{ fontSize: 11 }}>
+            예정 ({nextAssign.from}~): {nextProj ? `${nextAssign.teamId} · ${nextProj.name}` : nextAssign.teamId}
+          </span>
+        )}
+      </div>
     </section>
   );
 }
@@ -742,7 +668,7 @@ export function MyAttendanceView({
         />
       </MobileFold>
 
-      <ProjectRosterCard db={db} actor={actor} today={today} />
+      <MyProjectStatusCard db={db} actor={actor} today={today} />
 
       <section className="fa-kpi-grid">
         <div className={`fa-kpi-card ${rs.bal > hiHours ? 'warn-hi' : ''}`} style={{ '--kpi-accent': balAccent }}>
@@ -1164,11 +1090,10 @@ export function TeamAttendanceView({
     if (x.joinDate && x.joinDate > l) return false;
     if (x.leaveDate && x.leaveDate < f) return false;
     if (
-      !(x.assign || []).some(
-        (s) =>
-          normalizeTeamKey(s.teamId) === normalizeTeamKey(activeTeamId) &&
-          (!s.from || s.from <= l) &&
-          (!s.to || s.to >= f)
+      !days.some(
+        (d) =>
+          isActiveOn(x, d) &&
+          normalizeTeamKey(segAt(x, d)?.teamId) === normalizeTeamKey(activeTeamId)
       )
     ) {
       return false;

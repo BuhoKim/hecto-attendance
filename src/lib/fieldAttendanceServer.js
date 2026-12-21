@@ -883,7 +883,7 @@ export async function loadFieldAttendancePayload(
     fetchEmployeeOvertimeRounds(null),
     fetchEmployeeSchedules(null),
     safeQuery('sa_field_projects', supabase.from('sa_field_projects').select('*').order('created_at', { ascending: true }), missingSet),
-    safeQuery('sa_field_member_assignments', supabase.from('sa_field_member_assignments').select('*').order('from_date', { ascending: true }), missingSet),
+    safeQuery('sa_field_member_assignments', supabase.from('sa_field_member_assignments').select('*').order('from_date', { ascending: true }).order('id', { ascending: true }), missingSet),
     safeQuery('sa_field_rounds', supabase.from('sa_field_rounds').select('*').order('start_date', { ascending: true }), missingSet),
     safeQuery('sa_field_period_schedules', supabase.from('sa_field_period_schedules').select('*').order('start_date', { ascending: true }), missingSet),
     safeQuery('sa_field_adj_requests', supabase.from('sa_field_adj_requests').select('*').order('work_date', { ascending: false }), missingSet),
@@ -1023,14 +1023,25 @@ export async function loadFieldAttendancePayload(
       ? String(customAssigns[0].join_date).slice(0, 10)
       : '2025-01-01';
 
-    const assign = customAssigns.length
-      ? customAssigns.map((a) => ({
-          teamId: normalizeTeamKey(a.team_name || teamId),
-          projectId: a.project_id || '',
-          from: String(a.from_date).slice(0, 10),
-          to: a.to_date ? String(a.to_date).slice(0, 10) : null,
-          carryOver: Boolean(a.carry_over),
-        }))
+    const assignByFrom = new Map();
+    customAssigns.forEach((a) => {
+      const from = String(a.from_date).slice(0, 10);
+      assignByFrom.set(from, {
+        teamId: normalizeTeamKey(a.team_name || teamId),
+        projectId: a.project_id || '',
+        from,
+        to: a.to_date ? String(a.to_date).slice(0, 10) : null,
+        carryOver: Boolean(a.carry_over),
+      });
+    });
+    const normalizedAssigns = Array.from(assignByFrom.values()).sort((a, b) => a.from.localeCompare(b.from));
+    for (let i = 0; i < normalizedAssigns.length - 1; i += 1) {
+      if (!normalizedAssigns[i].to || normalizedAssigns[i].to >= normalizedAssigns[i + 1].from) {
+        normalizedAssigns[i].to = addDays(normalizedAssigns[i + 1].from, -1);
+      }
+    }
+    const assign = normalizedAssigns.length
+      ? normalizedAssigns
       : [{ teamId, projectId: '', from: joinDate, to: leaveDate, carryOver: false }];
 
     const baseStart = baseSch.start && !(baseSch.start === '08:00' && (!baseSch.end || baseSch.end === '17:00'))
