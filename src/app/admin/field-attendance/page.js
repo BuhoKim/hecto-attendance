@@ -1350,6 +1350,7 @@ export default function FieldAttendanceAdminPage() {
           if (!member) return null;
           return (
             <DayDetailModal
+              isMob={isMob}
               db={db}
               actor={actor}
               member={member}

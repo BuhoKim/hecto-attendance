@@ -1363,7 +1363,7 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
   border-bottom-left-radius: 9px;
 }
 
-.fa-slot-cell:last-of-type {
+.fa-slot-cell:last-child {
   border-right: none;
   border-bottom-right-radius: 9px;
 }
@@ -1484,7 +1484,7 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
 
 /* Small screens and the in-app preview use the same layout. */
 .fa-dialogs { display: contents; }
-.fa-slot-blocks, .fa-slot-touch-help, .fa-select-all span { display: none; }
+.fa-select-all span { display: none; }
 .fa-shell.is-mobile { gap: 10px; }
 .fa-shell.is-mobile .fa-toolbar-actions { flex: 1 1 auto; }
 .fa-shell.is-mobile .fa-toolbar-actions select { flex: 1 1 150px; }
@@ -1545,20 +1545,45 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
 .fa-dialogs.is-mobile .fa-select-all label { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; }
 .fa-dialogs.is-mobile .fa-select-all span { display: inline; }
 .fa-dialogs.is-mobile input[type="checkbox"] { width: 22px; height: 22px; }
-.fa-dialogs.is-mobile .fa-slot-scroll { padding-bottom: 6px; }
-.fa-dialogs.is-mobile .fa-slot-picker { min-width: 0; }
-.fa-dialogs.is-mobile :is(.fa-slot-pill, .fa-slot-status, .fa-slot-desktop-help) { display: none; }
-.fa-dialogs.is-mobile .fa-slot-touch-help { display: inline; }
-.fa-dialogs.is-mobile .fa-slot-hour { min-width: 0; font-size: 11px; color: var(--text-1); }
+.fa-slot-tools {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+}
+.fa-slot-tools label {
+  display: flex; align-items: center; gap: 7px; min-height: 44px;
+  font-weight: 600; font-size: 12px; cursor: pointer; color: var(--text-2);
+}
+.fa-slot-tools label:has(:checked) { color: var(--blue); }
+.fa-slot-tools .fa-btn { width: 44px; padding: 0; font-size: 24px; line-height: 1; }
+.fa-dialogs.is-mobile .fa-slot-scroll {
+  min-width: 0; max-width: 100%; padding-bottom: 6px;
+  container: slot-window / inline-size;
+  overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scroll-padding-inline: 1px;
+}
+/* Fit complete half hours between the borders, never smaller than 52px. */
+@container slot-window (min-width: 210px) { .fa-slot-picker { --visible-slots: 4; } }
+@container slot-window (min-width: 262px) { .fa-slot-picker { --visible-slots: 5; } }
+@container slot-window (min-width: 314px) { .fa-slot-picker { --visible-slots: 6; } }
+@container slot-window (min-width: 366px) { .fa-slot-picker { --visible-slots: 7; } }
+@container slot-window (min-width: 418px) { .fa-slot-picker { --visible-slots: 8; } }
+@container slot-window (min-width: 470px) { .fa-slot-picker { --visible-slots: 9; } }
+.fa-dialogs.is-mobile .fa-slot-picker {
+  --slot-width: max(52px, (100% - 2px) / var(--visible-slots, 9));
+  min-width: calc(var(--slot-count) * var(--slot-width) + 2px);
+  touch-action: auto;
+}
+.fa-dialogs.is-mobile .fa-slot-cells.is-range-mode { touch-action: pan-y; }
+.fa-dialogs.is-mobile .fa-slot-pill { display: none; }
+.fa-dialogs.is-mobile .fa-slot-hour {
+  height: 36px; font-size: 12px; color: var(--text-1); scroll-snap-align: start;
+}
 .fa-dialogs.is-mobile .fa-slot-cell {
-  min-width: 0; height: 48px; border-right-color: rgba(128, 145, 170, .38);
+  min-width: 0; height: 52px; font-size: 12px; border-right-color: rgba(128, 145, 170, .38);
   -webkit-tap-highlight-color: transparent;
 }
-.fa-dialogs.is-mobile .fa-slot-blocks {
-  display: grid; position: absolute; inset: 0; place-items: center;
-  font-size: 10px; font-weight: 700; color: var(--text-2); white-space: nowrap; pointer-events: none;
+.fa-dialogs.is-mobile .fa-slot-cell.is-selected::before {
+  content: ''; width: 7px; height: 13px; transform: translateY(-2px) rotate(45deg);
+  border: solid var(--slot-ring); border-width: 0 2px 2px 0;
 }
-.fa-dialogs.is-mobile .fa-slot-blocks .single { writing-mode: vertical-rl; }
 .fa-dialogs.is-mobile .fa-slot-summary > span {
   flex: 1 1 0; min-width: 0; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere;
 }

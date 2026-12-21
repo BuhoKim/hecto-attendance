@@ -44,6 +44,7 @@ function ModalWrap({ wide = false, onClose, children }) {
 }
 
 export function DayDetailModal({
+  isMob = false,
   db,
   actor,
   member,
@@ -86,6 +87,18 @@ export function DayDetailModal({
   const [hoverSlotStart, setHoverSlotStart] = useState(null);
   const dragRef = useRef(null);
   const touchDrag = useRef(null);
+  const slotScroll = useRef(null);
+  const [rangeMode, setRangeMode] = useState(false);
+  const tapToSelect = isMob && !rangeMode;
+  const shiftSlots = (direction) => {
+    const scroller = slotScroll.current;
+    const cell = scroller?.querySelector('.fa-slot-cell');
+    if (!cell) return;
+    // Leave one interval in view so it's easy to follow the timeline.
+    const width = cell.getBoundingClientRect().width;
+    const step = Math.max(1, Math.round(scroller.clientWidth / width) - 1);
+    scroller.scrollBy({ left: direction * step * width });
+  };
 
   const workSlots = buildWorkSlotsForSchedule(c.sch);
   const coveredSlotMap = new Map();
@@ -582,23 +595,24 @@ export function DayDetailModal({
             </p>
           )}
 
+          {isMob && (
+            <div className="fa-slot-tools">
+              <button type="button" className="fa-btn sm" aria-label="이전 시간대" onClick={() => shiftSlots(-1)}>‹</button>
+              <label>
+                <input type="checkbox" checked={rangeMode} onChange={(e) => setRangeMode(e.target.checked)} />
+                드래그로 구간 선택
+              </label>
+              <button type="button" className="fa-btn sm" aria-label="다음 시간대" onClick={() => shiftSlots(1)}>›</button>
+            </div>
+          )}
           {(() => {
             const hourGroups = [];
             for (const sl of workSlots) {
               const last = hourGroups[hourGroups.length - 1];
-              if (last && last.hour === sl.hour) last.span += 1;
-              else hourGroups.push({ hour: sl.hour, span: 1 });
+              if (!isMob && last && last.hour === sl.hour) last.span += 1;
+              else hourGroups.push({ hour: isMob ? sl.startStr : sl.hour, span: 1 });
             }
             const colTemplate = `repeat(${workSlots.length}, minmax(0, 1fr))`;
-            // One label per blocked interval keeps narrow half-hour cells legible.
-            const blocked = [];
-            workSlots.forEach((sl, i) => {
-              const label = sl.isLunch ? '점심' : coveredSlotMap.get(sl.startMin)?.label;
-              if (!label) return;
-              const last = blocked.at(-1);
-              if (last && last.label === label && last.start + last.span === i) last.span++;
-              else blocked.push({ start: i, span: 1, label });
-            });
             const selectedSet = new Set(selectedStarts);
             const activeSlotMap = new Map();
             workSlots.forEach((sl) => {
@@ -606,8 +620,12 @@ export function DayDetailModal({
             });
 
             return (
-              <div className="fa-slot-scroll">
-                <div className="fa-slot-picker" onMouseLeave={() => setHoverSlotStart(null)}>
+              <div ref={slotScroll} className="fa-slot-scroll">
+                <div
+                  className="fa-slot-picker"
+                  style={{ '--slot-count': workSlots.length }}
+                  onMouseLeave={() => setHoverSlotStart(null)}
+                >
                   <div className="fa-slot-hours" style={{ gridTemplateColumns: colTemplate }}>
                     {hourGroups.map((hg, idx) => (
                       <div key={`${hg.hour}-${idx}`} className="fa-slot-hour" style={{ gridColumn: `span ${hg.span}` }}>
@@ -616,7 +634,7 @@ export function DayDetailModal({
                     ))}
                   </div>
                   <div
-                    className="fa-slot-cells"
+                    className={isMob && rangeMode ? 'fa-slot-cells is-range-mode' : 'fa-slot-cells'}
                     style={{ gridTemplateColumns: colTemplate }}
                     onPointerMove={moveTouch}
                     onPointerUp={endTouch}
@@ -658,8 +676,12 @@ export function DayDetailModal({
                           onMouseEnter={() => setHoverSlotStart(sl.startMin)}
                           onFocus={() => setHoverSlotStart(sl.startMin)}
                           onBlur={() => setHoverSlotStart(null)}
+                          onClick={() => {
+                            // Native scrolling cancels the click, so a swipe never changes a slot.
+                            if (tapToSelect) setSlotSelected(sl.startMin, !isSel);
+                          }}
                           onPointerDown={(e) => {
-                            if (disabled || e.button !== 0 || e.isPrimary === false || touchDrag.current) return;
+                            if (tapToSelect || disabled || e.button !== 0 || e.isPrimary === false || touchDrag.current) return;
                             const shouldSelect = !selectedSet.has(sl.startMin);
                             if (e.pointerType === 'touch') {
                               touchDrag.current = {
@@ -680,7 +702,7 @@ export function DayDetailModal({
                             }
                           }}
                           onKeyDown={(e) => {
-                            if (disabled) return;
+                            if (tapToSelect || disabled) return;
                             if (e.key === ' ' || e.key === 'Enter') {
                               e.preventDefault();
                               setSlotSelected(sl.startMin, !selectedSet.has(sl.startMin));
@@ -697,17 +719,6 @@ export function DayDetailModal({
                         </button>
                       );
                     })}
-                    <div className="fa-slot-blocks" aria-hidden="true" style={{ gridTemplateColumns: colTemplate }}>
-                      {blocked.map(({ start, span, label }) => (
-                        <span
-                          key={start}
-                          className={span === 1 ? 'single' : undefined}
-                          style={{ gridColumn: `${start + 1} / span ${span}` }}
-                        >
-                          {label}
-                        </span>
-                      ))}
-                    </div>
                   </div>
                 </div>
               </div>
@@ -722,8 +733,9 @@ export function DayDetailModal({
                 </>
               ) : (
                 <span className="fa-mute">
-                  <span className="fa-slot-desktop-help">위 시간표에서 조정할 30분 박스를 클릭하거나 드래그해 선택하세요.</span>
-                  <span className="fa-slot-touch-help">한 칸은 30분입니다. 누르거나 좌우로 드래그해 선택·해제하세요.</span>
+                  {!isMob ? '위 시간표에서 조정할 30분 박스를 클릭하거나 드래그해 선택하세요.'
+                    : rangeMode ? '칸을 드래그해 선택·해제하고, 위 시간 눈금을 밀어 이동하세요.'
+                      : '좌우로 밀어 이동하세요. 한 칸을 누르면 30분씩 선택하거나 해제할 수 있습니다.'}
                 </span>
               )}
             </span>
