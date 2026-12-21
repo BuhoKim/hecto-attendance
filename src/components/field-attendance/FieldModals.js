@@ -1810,7 +1810,7 @@ export function MoveMemberModal({ db, movers, defaultTeam, today, onClose, onCon
   const [teamId, setTeamId] = useState(initialMove.teamId);
   const [projectId, setProjectId] = useState(initialMove.projectId);
   const [fromDate, setFromDate] = useState(today);
-  const [carryOver, setCarryOver] = useState(false);
+  const [carryOver, setCarryOver] = useState(true);
   const [busy, setBusy] = useState(false);
   const nextMonthStart = addMonths(`${today.slice(0, 7)}-01`, 1);
 
