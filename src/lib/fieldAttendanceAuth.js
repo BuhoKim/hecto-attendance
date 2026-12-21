@@ -27,6 +27,7 @@ const LEAD_ONLY_ACTIONS = new Set([
   'delete_period_schedule',
   'add_project',
   'toggle_project',
+  'delete_project',
   'save_custom_holiday',
   'delete_custom_holiday',
   'move_members',

@@ -2653,6 +2653,7 @@ export function AdminManageView({
   onDeleteNotice,
   onAddProject,
   onToggleProject,
+  onDeleteProject,
   onAddHoliday,
   onDeleteHoliday,
 }) {
@@ -3186,10 +3187,19 @@ export function AdminManageView({
                           <td data-label="상태">
                             <span className={`fa-badge ${p.active ? 'green' : 'gray'}`}>{p.active ? '사용중' : '보관'}</span>
                           </td>
-                          <td className="m-actions" data-label="관리">
-                            <button type="button" className="fa-btn sm" onClick={() => onToggleProject(p)}>
-                              {p.active ? '보관' : '복구'}
-                            </button>
+                          <td className="m-actions fa-nw" data-label="관리">
+                            <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
+                              <button type="button" className="fa-btn sm" onClick={() => onToggleProject(p)}>
+                                {p.active ? '보관' : '복구'}
+                              </button>
+                              <button
+                                type="button"
+                                className="fa-btn sm danger"
+                                onClick={() => onDeleteProject?.(p, assigned.length)}
+                              >
+                                삭제
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );

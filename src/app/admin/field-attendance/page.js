@@ -220,9 +220,12 @@ function mergeOverlay(serverDb) {
     });
     next.accrualReviews = Array.from(map.values());
   }
-  if (missing.has('sa_field_projects') && Array.isArray(ov.projects)) {
-    const map = new Map((serverDb.projects || []).map((p) => [p.id, p]));
-    ov.projects.forEach((p) => map.set(p.id, p));
+  if (missing.has('sa_field_projects') && (Array.isArray(ov.projects) || Array.isArray(ov.deletedProjectIds))) {
+    const deleted = new Set(ov.deletedProjectIds || []);
+    const map = new Map((serverDb.projects || []).filter((p) => !deleted.has(p.id)).map((p) => [p.id, p]));
+    (ov.projects || []).forEach((p) => {
+      if (!deleted.has(p.id)) map.set(p.id, p);
+    });
     next.projects = Array.from(map.values());
   }
   if (missing.has('sa_field_custom_holidays') && ov.customHolidays) {
@@ -1175,6 +1178,26 @@ export default function FieldAttendanceAdminPage() {
     });
   };
 
+  const handleDeleteProject = async (proj, assignedCount = 0) => {
+    const msg =
+      assignedCount > 0
+        ? `'${proj.name}' 프로젝트에 현재 ${assignedCount}명이 배정되어 있습니다.\n삭제하면 해당 인원은 '프로젝트 미배정' 상태로 변경됩니다. 삭제할까요?`
+        : `'${proj.name}' 프로젝트를 삭제할까요?`;
+    if (typeof window !== 'undefined' && !window.confirm(msg)) return;
+    await postAction('delete_project', { id: proj.id, name: proj.name }, (ov) => {
+      ov.deletedProjectIds = [...(ov.deletedProjectIds || []), proj.id];
+      ov.projects = (ov.projects || []).filter((p) => p.id !== proj.id);
+      if (ov.assigns) {
+        Object.keys(ov.assigns).forEach((empId) => {
+          ov.assigns[empId] = ov.assigns[empId].map((seg) =>
+            seg.projectId === proj.id ? { ...seg, projectId: '' } : seg
+          );
+        });
+      }
+    });
+    notify(`프로젝트(${proj.name})를 삭제했어요`);
+  };
+
   const handleAddHoliday = async (date, name) => {
     await postAction('save_custom_holiday', { date, name }, (ov) => {
       ov.customHolidays = ov.customHolidays || {};
@@ -1505,6 +1528,7 @@ export default function FieldAttendanceAdminPage() {
                 onDeleteNotice={handleDeleteNotice}
                 onAddProject={handleAddProject}
                 onToggleProject={handleToggleProject}
+                onDeleteProject={handleDeleteProject}
                 onAddHoliday={handleAddHoliday}
                 onDeleteHoliday={handleDeleteHoliday}
               />

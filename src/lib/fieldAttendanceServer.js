@@ -1730,7 +1730,7 @@ async function runFieldAttendanceAction(session, body) {
     return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
   }
 
-  if (action === 'add_project' || action === 'toggle_project') {
+  if (action === 'add_project' || action === 'toggle_project' || action === 'delete_project') {
     if (action === 'add_project') {
       const id = `pj_${Date.now()}`;
       const res = await runFieldOp('sa_field_projects', () =>
@@ -1738,6 +1738,20 @@ async function runFieldAttendanceAction(session, body) {
       );
       await appendFieldLog(supabase, actorName, `프로젝트 추가: ${p.name}`);
       return { success: true, id, fallbackLocal: !res.ok, missingTable: res.missingTable };
+    }
+    if (action === 'delete_project') {
+      if (!p.id) return { success: false, error: '프로젝트 ID가 필요합니다.' };
+      await runFieldOp('sa_field_member_assignments', () =>
+        supabase
+          .from('sa_field_member_assignments')
+          .update({ project_id: null, updated_at: new Date().toISOString() })
+          .eq('project_id', p.id)
+      );
+      const res = await runFieldOp('sa_field_projects', () =>
+        supabase.from('sa_field_projects').delete().eq('id', p.id)
+      );
+      await appendFieldLog(supabase, actorName, `프로젝트 삭제: ${p.name || p.id}`);
+      return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
     }
     const res = await runFieldOp('sa_field_projects', () =>
       supabase.from('sa_field_projects').update({ is_active: Boolean(p.active), updated_at: new Date().toISOString() }).eq('id', p.id)
