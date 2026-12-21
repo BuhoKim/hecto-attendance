@@ -562,6 +562,25 @@ export function calcProjectedOtForTimes(db, member, d, inTime, outTime) {
   }).ot;
 }
 
+/** Builds descending 0.5h increment options capped at rawOt (always <= projected hours). */
+export function buildAccrualHourOptions(rawOt) {
+  const maxH = Math.max(0, Math.round(Number(rawOt || 0) * 2) / 2);
+  const opts = [];
+  for (let h = maxH; h >= 0.5; h = Math.round((h - 0.5) * 10) / 10) {
+    opts.push(h);
+  }
+  return opts;
+}
+
+/** Clamps approved accrual hours to [0, projectedHours]. */
+export function clampApprovedAccrualHours(projectedHours, approvedHours) {
+  const maxH = Math.max(0, Math.round(Number(projectedHours || 0) * 10) / 10);
+  if (approvedHours == null || approvedHours === '') return maxH;
+  const val = Math.round(Number(approvedHours) * 10) / 10;
+  if (!Number.isFinite(val)) return maxH;
+  return Math.max(0, Math.min(maxH, val));
+}
+
 export function calcDayForMember(db, member, d, today) {
   const cache = getEngineCache(db);
   const cacheKey = cache ? `${member.id}|${d}|${today}` : '';
@@ -625,7 +644,7 @@ export function calcDayForMember(db, member, d, today) {
   let pendingOt = 0;
   let accrualStatus = rawOt > 0 ? 'auto' : 'none';
   if (accrualReview?.status === 'approved') {
-    ot = accrualReview.approvedHours != null ? Number(accrualReview.approvedHours) : rawOt;
+    ot = clampApprovedAccrualHours(rawOt, accrualReview.approvedHours);
     accrualStatus = 'approved';
   } else if (accrualReview?.status === 'rejected') {
     ot = 0;
@@ -644,7 +663,11 @@ export function calcDayForMember(db, member, d, today) {
     ...(accrualStatus === 'pending' && pendingOt > 0
       ? [`[발생대기 +${fh(pendingOt)}h] 팀장 승인 대기중`]
       : accrualStatus === 'approved' && ot > 0
-        ? [`[발생승인 +${fh(ot)}h] ${accrualReview?.by || '팀장'} 승인${accrualReview?.note ? ` · ${accrualReview.note}` : ''}`]
+        ? [
+            `[발생승인 +${fh(ot)}h${rawOt > ot ? ` / 예상 +${fh(rawOt)}h` : ''}] ${accrualReview?.by || '팀장'} 승인${
+              accrualReview?.note ? ` · ${accrualReview.note}` : ''
+            }`,
+          ]
         : accrualStatus === 'rejected' && rawOt > 0
           ? [`[발생반려 (예상 +${fh(rawOt)}h)] ${accrualReview?.note || `${accrualReview?.by || '팀장'} 반려`}`]
           : []),

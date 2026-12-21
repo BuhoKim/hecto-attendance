@@ -40,6 +40,7 @@ import {
   FIELD_TEAMS,
   addDays,
   addMonths,
+  clampApprovedAccrualHours,
   formatAdjReasonWithRange,
   mergeFieldAndBaseRounds,
   normalizeTeamKey,
@@ -1780,7 +1781,7 @@ async function runFieldAttendanceAction(session, body) {
     const projectedHours = Math.round(Number(p.projectedHours || 0) * 10) / 10;
     const approvedHours =
       status === 'approved'
-        ? Math.round(Number(p.approvedHours ?? projectedHours) * 10) / 10
+        ? clampApprovedAccrualHours(projectedHours, p.approvedHours)
         : 0;
     const id = p.id || `ac_${empNo}_${workDate}`;
     const res = await runFieldOp('sa_field_accrual_reviews', () =>
@@ -1808,7 +1809,11 @@ async function runFieldAttendanceAction(session, body) {
     await appendFieldLog(
       supabase,
       actorName,
-      `${p.empName || empNo} ${workDate} 조정 발생 ${status === 'approved' ? `+${approvedHours}h 승인` : '반려'}`
+      `${p.empName || empNo} ${workDate} 조정 발생 ${
+        status === 'approved'
+          ? `+${approvedHours}h 승인${approvedHours < projectedHours ? ` (예상 +${projectedHours}h)` : ''}`
+          : '반려'
+      }`
     );
     return { success: true, id, fallbackLocal: !res.ok, missingTable: res.missingTable };
   }
@@ -1825,7 +1830,7 @@ async function runFieldAttendanceAction(session, body) {
         emp_no: String(it.empNo).trim(),
         work_date: String(it.workDate).slice(0, 10),
         projected_hours: projected,
-        approved_hours: status === 'approved' ? Math.round(Number(it.approvedHours ?? projected) * 10) / 10 : 0,
+        approved_hours: status === 'approved' ? clampApprovedAccrualHours(projected, it.approvedHours) : 0,
         checkout_time: it.checkoutTime || null,
         schedule_end: it.scheduleEnd || null,
         status,

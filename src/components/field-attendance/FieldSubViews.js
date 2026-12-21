@@ -6,6 +6,7 @@ import {
   WEEKDAY_LABELS,
   accrualItemsForLead,
   addDays,
+  buildAccrualHourOptions,
   calcDayForMember,
   calcProjectedOtForTimes,
   curRound,
@@ -1893,6 +1894,14 @@ export function OvertimeView({
   const [accrualStartDate, setAccrualStartDate] = useState(db.settings?.accrualApprovalStartDate || '2026-12-21');
   const yesterday = addDays(today, -1);
   const [accrualDate, setAccrualDate] = useState(yesterday);
+  const [accrualDrafts, setAccrualDrafts] = useState({});
+  const clearAccrualDraft = (key) =>
+    setAccrualDrafts((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
   const pendingAccruals = isLead ? accrualItemsForLead(db, actor, today, { teamFilter: otTeam }) : [];
   const [accrualView, setAccrualView] = useState(() => (pendingAccruals.length > 0 ? 'pending' : 'date'));
   const dayAccrualRows = isLead ? accrualItemsForLead(db, actor, today, { teamFilter: otTeam, date: accrualDate }) : [];
@@ -1998,7 +2007,7 @@ export function OvertimeView({
                 발생 조정시간 승인함 ({pendingAccruals.length}건 대기)
               </div>
               <div className="fa-card-subtitle">
-                전날 및 미승인 일자의 팀원 퇴근시간과 예상 발생 조정시간(+0.5h 단위)을 확인하고 승인해야 잔여에 반영됩니다. ({accrualCutoff}부터 적용)
+                전날 및 미승인 일자의 팀원 퇴근시간과 예상 발생 조정시간(+0.5h 단위)을 확인하고, 예상 시간 이하로 조정·승인하거나 반려할 수 있습니다. ({accrualCutoff}부터 적용)
               </div>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -2079,9 +2088,24 @@ export function OvertimeView({
                   </tr>
                 ) : (
                   activeAccrualRows.map((it) => {
+                    const rowKey = `${it.m.id}_${it.d}`;
+                    const hourOpts = buildAccrualHourOptions(it.rawOt);
+                    const defaultHours = it.accrualStatus === 'approved' ? Math.min(it.rawOt, it.ot) : it.rawOt;
+                    const savedNote = it.accrualReview?.note || '';
+                    const draft = accrualDrafts[rowKey] || {};
+                    const draftHours = draft.hours ?? defaultHours;
+                    const draftNote = draft.note ?? savedNote;
+                    const isApprovedModified =
+                      it.accrualStatus === 'approved' &&
+                      (draftHours !== it.ot || draftNote.trim() !== savedNote.trim());
                     const stBadge =
                       it.accrualStatus === 'approved'
-                        ? ['green', `승인완료 (+${fh(it.ot)}h)`]
+                        ? [
+                            'green',
+                            it.ot < it.rawOt
+                              ? `승인 (+${fh(it.ot)}h / 예상 +${fh(it.rawOt)}h)`
+                              : `승인완료 (+${fh(it.ot)}h)`,
+                          ]
                         : it.accrualStatus === 'rejected'
                           ? ['red', '반려됨']
                           : it.accrualStatus === 'pending'
@@ -2091,7 +2115,7 @@ export function OvertimeView({
                               : ['gray', '발생 없음'];
                     const canDecide = it.rawOt > 0 || Boolean(it.accrualReview);
                     return (
-                      <tr key={`${it.m.id}_${it.d}`}>
+                      <tr key={rowKey}>
                         <td className="m-head" data-label="이름 · 팀">
                           <b>{it.m.name}</b> <small className="fa-mute">{it.seg?.teamId || it.m.dept}</small>
                         </td>
@@ -2117,41 +2141,98 @@ export function OvertimeView({
                             <span className="fa-mute">0.0h</span>
                           )}
                         </td>
-                        <td className="fa-nw" data-label="상태">
+                        <td data-label="상태">
                           <span className={`fa-badge ${stBadge[0]}`}>{stBadge[1]}</span>
+                          {savedNote && (
+                            <div className="fa-small fa-mute" style={{ marginTop: 2 }}>
+                              {savedNote}
+                            </div>
+                          )}
                         </td>
-                        <td className="fa-nw m-actions" data-label="처리">
+                        <td className="m-actions" data-label="처리">
                           {canDecide && it.accrualStatus !== 'auto' && (
-                            <>
-                              {it.accrualStatus !== 'approved' && (
+                            <div className="fa-accrual-actions">
+                              {hourOpts.length > 0 && (
+                                <select
+                                  className="fa-select fa-accrual-hour-select"
+                                  aria-label={`${it.m.name} ${it.d} 승인 시간`}
+                                  value={draftHours}
+                                  onChange={(e) =>
+                                    setAccrualDrafts((prev) => ({
+                                      ...prev,
+                                      [rowKey]: { ...prev[rowKey], hours: Number(e.target.value) },
+                                    }))
+                                  }
+                                >
+                                  {hourOpts.map((h) => (
+                                    <option key={h} value={h}>
+                                      +{fh(h)}h{h === it.rawOt ? ' (전체)' : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                              <input
+                                type="text"
+                                className="fa-input fa-accrual-note-input"
+                                placeholder="사유 (선택)"
+                                value={draftNote}
+                                onChange={(e) =>
+                                  setAccrualDrafts((prev) => ({
+                                    ...prev,
+                                    [rowKey]: { ...prev[rowKey], note: e.target.value },
+                                  }))
+                                }
+                              />
+                              {it.accrualStatus !== 'approved' && it.rawOt > 0 && (
                                 <button
                                   type="button"
                                   className="fa-approve-btn"
-                                  onClick={() => onDecideAccrual?.(it, 'approved')}
+                                  onClick={() => {
+                                    clearAccrualDraft(rowKey);
+                                    onDecideAccrual?.(it, 'approved', draftNote, draftHours);
+                                  }}
                                 >
                                   승인
                                 </button>
-                              )}{' '}
+                              )}
+                              {isApprovedModified && (
+                                <button
+                                  type="button"
+                                  className="fa-approve-btn"
+                                  onClick={() => {
+                                    clearAccrualDraft(rowKey);
+                                    onDecideAccrual?.(it, 'approved', draftNote, draftHours);
+                                  }}
+                                >
+                                  변경 저장
+                                </button>
+                              )}
                               {it.accrualStatus !== 'rejected' && (
                                 <button
                                   type="button"
                                   className="fa-reject-btn"
-                                  onClick={() => onDecideAccrual?.(it, 'rejected')}
+                                  onClick={() => {
+                                    clearAccrualDraft(rowKey);
+                                    onDecideAccrual?.(it, 'rejected', draftNote, 0);
+                                  }}
                                 >
                                   반려
                                 </button>
-                              )}{' '}
+                              )}
                               {(it.accrualStatus === 'approved' || it.accrualStatus === 'rejected') && (
                                 <button
                                   type="button"
                                   className="fa-btn sm"
-                                  style={{ minHeight: 26, padding: '2px 7px', fontSize: 11 }}
-                                  onClick={() => onDecideAccrual?.(it, 'pending')}
+                                  style={{ minHeight: 28, padding: '2px 8px', fontSize: 11.5 }}
+                                  onClick={() => {
+                                    clearAccrualDraft(rowKey);
+                                    onDecideAccrual?.(it, 'pending');
+                                  }}
                                 >
                                   초기화
                                 </button>
                               )}
-                            </>
+                            </div>
                           )}
                         </td>
                       </tr>

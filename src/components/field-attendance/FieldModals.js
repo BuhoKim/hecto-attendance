@@ -5,6 +5,7 @@ import {
   WEEKDAY_LABELS,
   addDays,
   addMonths,
+  buildAccrualHourOptions,
   buildWorkSlotsForSchedule,
   calcDayForMember,
   calcProjectedOtForTimes,
@@ -83,6 +84,14 @@ export function DayDetailModal({
   const [apEv, setApEv] = useState(c.appeal?.evidence || '팀장 확인');
   const [apReason, setApReason] = useState(c.appeal?.reason || '');
   const [editOutOpen, setEditOutOpen] = useState(Boolean(c.missingOut || c.appeal));
+
+  const accrualHourOpts = buildAccrualHourOptions(c.rawOt);
+  const accrualDraftKey = `${member?.id || ''}|${date}|${c.accrualStatus}|${c.ot}|${c.accrualReview?.note || ''}`;
+  const [accrualDraftState, setAccrualDraftState] = useState(null);
+  const activeAccrualDraft = accrualDraftState?.key === accrualDraftKey ? accrualDraftState : null;
+  const accrualHours =
+    activeAccrualDraft?.hours ?? (c.accrualStatus === 'approved' ? Math.min(c.rawOt, c.ot) : c.rawOt);
+  const accrualNote = activeAccrualDraft?.note ?? (c.accrualReview?.note || '');
 
   const [adjReason, setAdjReason] = useState('');
   const [hoverSlotStart, setHoverSlotStart] = useState(null);
@@ -398,7 +407,9 @@ export function DayDetailModal({
               </span>
               <span className="fa-badge amber">예상 +{fh(c.rawOt)}h</span>
               {c.accrualStatus === 'approved' && (
-                <span className="fa-badge green">팀장 승인 (+{fh(c.ot)}h 반영)</span>
+                <span className="fa-badge green">
+                  팀장 승인 (+{fh(c.ot)}h 반영{c.ot < c.rawOt ? ' · 감액 조정' : ''})
+                </span>
               )}
               {c.accrualStatus === 'pending' && (
                 <span className="fa-badge wait">팀장 승인 대기중 (미반영)</span>
@@ -409,63 +420,130 @@ export function DayDetailModal({
               {c.accrualStatus === 'auto' && (
                 <span className="fa-badge gray">기존 자동 적립 (+{fh(c.ot)}h)</span>
               )}
+              {c.accrualReview?.note && (
+                <span className="fa-small fa-mute">사유: {c.accrualReview.note}</span>
+              )}
             </div>
-            {isLead && onDecideAccrual && c.accrualStatus !== 'auto' && (
-              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                {c.accrualStatus !== 'approved' && (
-                  <button
-                    type="button"
-                    className="fa-approve-btn"
+            {isLead && onDecideAccrual && c.accrualStatus !== 'auto' && (() => {
+              const savedNote = (c.accrualReview?.note || '').trim();
+              const isChanged =
+                c.accrualStatus === 'approved' &&
+                (accrualHours !== c.ot || accrualNote.trim() !== savedNote);
+              return (
+                <div className="fa-accrual-modal-controls">
+                  {accrualHourOpts.length > 0 && (
+                    <select
+                      className="fa-select fa-accrual-hour-select"
+                      aria-label="승인 조정시간 선택"
+                      value={accrualHours}
+                      disabled={busy}
+                      onChange={(e) =>
+                        setAccrualDraftState({
+                          key: accrualDraftKey,
+                          hours: Number(e.target.value),
+                          note: accrualNote,
+                        })
+                      }
+                    >
+                      {accrualHourOpts.map((h) => (
+                        <option key={h} value={h}>
+                          +{fh(h)}h{h === c.rawOt ? ' (전체)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <input
+                    type="text"
+                    className="fa-input fa-accrual-note-input"
+                    placeholder="조정·반려 사유 (선택)"
+                    value={accrualNote}
                     disabled={busy}
-                    onClick={() =>
-                      runBusy(() =>
-                        onDecideAccrual(
-                          { m: member, d: date, rawOt: c.rawOt, effOut: c.effOut, sch: c.sch },
-                          'approved'
-                        )
-                      )
+                    onChange={(e) =>
+                      setAccrualDraftState({
+                        key: accrualDraftKey,
+                        hours: accrualHours,
+                        note: e.target.value,
+                      })
                     }
-                  >
-                    발생 승인
-                  </button>
-                )}
-                {c.accrualStatus !== 'rejected' && (
-                  <button
-                    type="button"
-                    className="fa-reject-btn"
-                    disabled={busy}
-                    onClick={() =>
-                      runBusy(() =>
-                        onDecideAccrual(
-                          { m: member, d: date, rawOt: c.rawOt, effOut: c.effOut, sch: c.sch },
-                          'rejected'
+                  />
+                  {c.accrualStatus !== 'approved' && c.rawOt > 0 && (
+                    <button
+                      type="button"
+                      className="fa-approve-btn"
+                      disabled={busy}
+                      onClick={() =>
+                        runBusy(() =>
+                          onDecideAccrual(
+                            { m: member, d: date, rawOt: c.rawOt, effOut: c.effOut, sch: c.sch },
+                            'approved',
+                            accrualNote,
+                            accrualHours
+                          )
                         )
-                      )
-                    }
-                  >
-                    반려
-                  </button>
-                )}
-                {(c.accrualStatus === 'approved' || c.accrualStatus === 'rejected') && (
-                  <button
-                    type="button"
-                    className="fa-btn sm"
-                    style={{ minHeight: 26, padding: '2px 8px', fontSize: 11.5 }}
-                    disabled={busy}
-                    onClick={() =>
-                      runBusy(() =>
-                        onDecideAccrual(
-                          { m: member, d: date, rawOt: c.rawOt, effOut: c.effOut, sch: c.sch },
-                          'pending'
+                      }
+                    >
+                      발생 승인
+                    </button>
+                  )}
+                  {isChanged && (
+                    <button
+                      type="button"
+                      className="fa-approve-btn"
+                      disabled={busy}
+                      onClick={() =>
+                        runBusy(() =>
+                          onDecideAccrual(
+                            { m: member, d: date, rawOt: c.rawOt, effOut: c.effOut, sch: c.sch },
+                            'approved',
+                            accrualNote,
+                            accrualHours
+                          )
                         )
-                      )
-                    }
-                  >
-                    대기 복원
-                  </button>
-                )}
-              </div>
-            )}
+                      }
+                    >
+                      변경 저장
+                    </button>
+                  )}
+                  {c.accrualStatus !== 'rejected' && (
+                    <button
+                      type="button"
+                      className="fa-reject-btn"
+                      disabled={busy}
+                      onClick={() =>
+                        runBusy(() =>
+                          onDecideAccrual(
+                            { m: member, d: date, rawOt: c.rawOt, effOut: c.effOut, sch: c.sch },
+                            'rejected',
+                            accrualNote,
+                            0
+                          )
+                        )
+                      }
+                    >
+                      반려
+                    </button>
+                  )}
+                  {(c.accrualStatus === 'approved' || c.accrualStatus === 'rejected') && (
+                    <button
+                      type="button"
+                      className="fa-btn sm"
+                      style={{ minHeight: 28, padding: '2px 8px', fontSize: 11.5 }}
+                      disabled={busy}
+                      onClick={() =>
+                        runBusy(() =>
+                          onDecideAccrual(
+                            { m: member, d: date, rawOt: c.rawOt, effOut: c.effOut, sch: c.sch },
+                            'pending'
+                          )
+                        )
+                      }
+                    >
+                      대기 복원
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
 

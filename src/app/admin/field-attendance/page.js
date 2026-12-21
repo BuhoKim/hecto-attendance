@@ -8,6 +8,7 @@ import {
   accrualItemsForLead,
   addDays,
   addMonths,
+  clampApprovedAccrualHours,
   curRound,
   expiringForLead,
   fh,
@@ -612,7 +613,7 @@ export default function FieldAttendanceAdminPage() {
     const empName = item.m?.name || item.empName || empId;
     const workDate = item.d || item.date;
     const projectedHours = item.rawOt ?? item.projectedHours ?? 0;
-    const finalApproved = approvedHours != null ? approvedHours : projectedHours;
+    const finalApproved = status === 'approved' ? clampApprovedAccrualHours(projectedHours, approvedHours) : 0;
     await postAction(
       'decide_accrual',
       {
@@ -654,7 +655,9 @@ export default function FieldAttendanceAdminPage() {
     );
     notify(
       status === 'approved'
-        ? `${empName} ${workDate} 조정 +${fh(finalApproved)}h를 승인했어요`
+        ? finalApproved < projectedHours
+          ? `${empName} ${workDate} 조정을 +${fh(finalApproved)}h로 수정 승인했어요 (예상 +${fh(projectedHours)}h)`
+          : `${empName} ${workDate} 조정 +${fh(finalApproved)}h를 승인했어요`
         : status === 'rejected'
           ? `${empName} ${workDate} 조정 발생을 반려했어요`
           : `${empName} ${workDate} 발생 심사를 대기 상태로 되돌렸어요`

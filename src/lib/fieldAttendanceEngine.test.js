@@ -5,9 +5,11 @@ import {
   accrualItemsForLead,
   addDays,
   addMonths,
+  buildAccrualHourOptions,
   buildWorkSlotsForSchedule,
   calcDayForMember,
   calcProjectedOtForTimes,
+  clampApprovedAccrualHours,
   curRound,
   expiringForLead,
   formatAdjReasonWithRange,
@@ -363,4 +365,38 @@ test('leader-approved accrual mode preserves pre-cutoff accruals and gates new a
 
   const st = roundStatsForMember(dbApproved, member, curRound(dbApproved.rounds, '20240101', today), today);
   assert.equal(st.ot, 2.0); // 1.0 (12/18 auto) + 1.0 (12/21 approved)
+});
+
+test('accrual approval allows downward adjustment in 0.5h steps and clamps above projected hours', () => {
+  assert.deepEqual(buildAccrualHourOptions(2.5), [2.5, 2.0, 1.5, 1.0, 0.5]);
+  assert.deepEqual(buildAccrualHourOptions(0), []);
+  assert.equal(clampApprovedAccrualHours(2.5, 2.0), 2.0);
+  assert.equal(clampApprovedAccrualHours(2.5, 3.0), 2.5);
+  assert.equal(clampApprovedAccrualHours(2.5, -0.5), 0);
+
+  const db = baseDb();
+  db.adjRequests = [];
+  db.settings = {
+    ...db.settings,
+    accrualApprovalMode: 'leader',
+    accrualApprovalStartDate: '2026-12-21',
+  };
+  db.caps['20240101'] = {
+    '2026-12-21': { inTime: '10:00', outTime: '21:37' }, // +2.5h projected
+    '2026-12-22': { inTime: '10:00', outTime: '21:37' }, // +2.5h projected
+  };
+  db.accrualReviews = [
+    { id: 'ac_adj', empId: '20240101', date: '2026-12-21', projectedHours: 2.5, approvedHours: 2.0, status: 'approved', by: '박재원', note: '20:15 업무 종료' },
+    { id: 'ac_over', empId: '20240101', date: '2026-12-22', projectedHours: 2.5, approvedHours: 4.0, status: 'approved', by: '박재원' },
+  ];
+
+  const member = db.members[0];
+  const dec21 = calcDayForMember(db, member, '2026-12-21', '2026-12-23');
+  assert.equal(dec21.rawOt, 2.5);
+  assert.equal(dec21.ot, 2.0);
+  assert.ok(dec21.noteLines.some((l) => l.includes('[발생승인 +2.0h / 예상 +2.5h]') && l.includes('20:15 업무 종료')));
+
+  const dec22 = calcDayForMember(db, member, '2026-12-22', '2026-12-23');
+  assert.equal(dec22.rawOt, 2.5);
+  assert.equal(dec22.ot, 2.5);
 });
