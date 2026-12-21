@@ -30,6 +30,7 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  margin-left: auto;
 }
 
 .fa-db-pill {
@@ -1595,7 +1596,8 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
 @media (max-width: 768px) {
   .main-content:has(.fa-modal-wrap) { overflow: hidden; }
   body:has(.fa-modal-wrap, .tracker-date-modal) { overflow: hidden; }
-  .fa-shell .fa-local-refresh, .fa-shell .fa-toolbar-actions:has(> .fa-local-refresh:only-child) { display: none; }
+  .fa-shell .fa-local-refresh, .fa-shell .fa-toolbar-actions:has(> .fa-local-refresh:only-child),
+  .fa-shell .fa-toolbar:not(:has(> .fa-db-pill)):has(> .fa-toolbar-actions > .fa-local-refresh:only-child) { display: none; }
 }
 
 .fa-top-strip {

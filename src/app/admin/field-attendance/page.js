@@ -1244,7 +1244,6 @@ export default function FieldAttendanceAdminPage() {
   return (
     <EmployeeAdminShell
       title="외부사업 근태·조정"
-      subtitle="실제 Supabase 캡스 출입·그룹웨어 휴가·근무일정·차수 데이터와 연동됩니다."
       activeHref="/admin/field-attendance"
       onRefresh={() => fetchData(monthKey, { force: true })}
     >
@@ -1253,26 +1252,26 @@ export default function FieldAttendanceAdminPage() {
         className={`fa-shell ${isMob ? 'is-mobile' : ''} ${mobilePreview && !windowMobile ? 'is-mobile-frame' : ''}`}
       >
         <div className="fa-toolbar">
-          <div className="fa-db-pill">
-            <span className={`fa-status-dot ${db?.missingFieldTables?.length ? 'warn' : ''}`} />
-            <span>
-              {hydratingHistory
-                ? '이전 월 차수 합산 중...'
-                : db?.missingFieldTables?.length
-                  ? '캡스·휴가·차수 DB 연동됨 (확장 테이블 일부 로컬 폴백)'
-                  : 'Supabase 전체 실시간 연동'}
-            </span>
-            {isSessionAdmin && db?.missingFieldTables?.length > 0 && (
-              <button
-                type="button"
-                className="fa-btn sm"
-                style={{ minHeight: 22, padding: '1px 7px', fontSize: 11 }}
-                onClick={() => setModal({ type: 'sql' })}
-              >
-                SQL 안내
-              </button>
-            )}
-          </div>
+          {(hydratingHistory || (isSessionAdmin && db?.missingFieldTables?.length > 0)) && (
+            <div className="fa-db-pill">
+              <span className={`fa-status-dot ${db?.missingFieldTables?.length ? 'warn' : ''}`} />
+              <span>
+                {hydratingHistory
+                  ? '이전 월 차수 합산 중...'
+                  : '캡스·휴가·차수 DB 연동됨 (확장 테이블 일부 로컬 폴백)'}
+              </span>
+              {isSessionAdmin && db?.missingFieldTables?.length > 0 && (
+                <button
+                  type="button"
+                  className="fa-btn sm"
+                  style={{ minHeight: 22, padding: '1px 7px', fontSize: 11 }}
+                  onClick={() => setModal({ type: 'sql' })}
+                >
+                  SQL 안내
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="fa-toolbar-actions">
             {db && isSessionAdmin && (
