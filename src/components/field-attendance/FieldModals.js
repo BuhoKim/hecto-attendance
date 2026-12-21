@@ -85,7 +85,7 @@ export function DayDetailModal({
   const [adjReason, setAdjReason] = useState('');
   const [hoverSlotStart, setHoverSlotStart] = useState(null);
   const dragRef = useRef(null);
-  const touchSlot = useRef(null);
+  const touchDrag = useRef(null);
 
   const workSlots = buildWorkSlotsForSchedule(c.sch);
   const coveredSlotMap = new Map();
@@ -168,6 +168,35 @@ export function DayDetailModal({
       if (!shouldSelect && has) return prev.filter((x) => x !== startMin);
       return prev;
     });
+  };
+
+  // Touch has implicit pointer capture, so it won't enter each button like a mouse.
+  // Rebuild the range from the initial selection even if a fast swipe skips cells.
+  const moveTouch = (e) => {
+    const drag = touchDrag.current;
+    if (!drag || drag.id !== e.pointerId) return;
+    const { left, width } = e.currentTarget.getBoundingClientRect();
+    const index = Math.max(0, Math.min(workSlots.length - 1, Math.floor((e.clientX - left) * workSlots.length / width)));
+    if (index === drag.last) return;
+    drag.last = index;
+    const from = Math.min(drag.anchor, index);
+    const to = Math.max(drag.anchor, index);
+    const next = new Set(drag.before);
+    for (const slot of workSlots.slice(from, to + 1)) {
+      if (slot.isLunch || disabledSlotSet.has(slot.startMin)) continue;
+      if (drag.select) next.add(slot.startMin);
+      else next.delete(slot.startMin);
+    }
+    setSelectedStarts([...next].sort((a, b) => a - b));
+  };
+
+  const endTouch = (e) => {
+    const drag = touchDrag.current;
+    if (!drag || drag.id !== e.pointerId) return;
+    if (e.type === 'pointerup') moveTouch(e);
+    else setSelectedStarts(drag.before); // A vertical scroll or interrupted gesture cancels selection.
+    touchDrag.current = null;
+    setHoverSlotStart(null);
   };
 
   const [memoText, setMemoText] = useState(c.memo || '');
@@ -561,6 +590,15 @@ export function DayDetailModal({
               else hourGroups.push({ hour: sl.hour, span: 1 });
             }
             const colTemplate = `repeat(${workSlots.length}, minmax(0, 1fr))`;
+            // One label per blocked interval keeps narrow half-hour cells legible.
+            const blocked = [];
+            workSlots.forEach((sl, i) => {
+              const label = sl.isLunch ? '점심' : coveredSlotMap.get(sl.startMin)?.label;
+              if (!label) return;
+              const last = blocked.at(-1);
+              if (last && last.label === label && last.start + last.span === i) last.span++;
+              else blocked.push({ start: i, span: 1, label });
+            });
             const selectedSet = new Set(selectedStarts);
             const activeSlotMap = new Map();
             workSlots.forEach((sl) => {
@@ -577,7 +615,14 @@ export function DayDetailModal({
                       </div>
                     ))}
                   </div>
-                  <div className="fa-slot-cells" style={{ gridTemplateColumns: colTemplate }}>
+                  <div
+                    className="fa-slot-cells"
+                    style={{ gridTemplateColumns: colTemplate }}
+                    onPointerMove={moveTouch}
+                    onPointerUp={endTouch}
+                    onPointerCancel={endTouch}
+                    onLostPointerCapture={endTouch}
+                  >
                     {workSlots.map((sl, idx) => {
                       const covered = coveredSlotMap.get(sl.startMin);
                       const disabled = sl.isLunch || Boolean(covered);
@@ -614,10 +659,16 @@ export function DayDetailModal({
                           onFocus={() => setHoverSlotStart(sl.startMin)}
                           onBlur={() => setHoverSlotStart(null)}
                           onPointerDown={(e) => {
-                            touchSlot.current = e.pointerType === 'touch' ? sl.startMin : null;
-                            if (disabled || touchSlot.current !== null) return;
-                            e.preventDefault();
+                            if (disabled || e.button !== 0 || e.isPrimary === false || touchDrag.current) return;
                             const shouldSelect = !selectedSet.has(sl.startMin);
+                            if (e.pointerType === 'touch') {
+                              touchDrag.current = {
+                                id: e.pointerId, anchor: idx, last: idx, before: selectedStarts, select: shouldSelect,
+                              };
+                              setSlotSelected(sl.startMin, shouldSelect);
+                              return;
+                            }
+                            e.preventDefault();
                             dragRef.current = { active: true, mode: shouldSelect };
                             setSlotSelected(sl.startMin, shouldSelect);
                             setHoverSlotStart(sl.startMin);
@@ -628,13 +679,6 @@ export function DayDetailModal({
                               setSlotSelected(sl.startMin, dragRef.current.mode);
                             }
                           }}
-                          onClick={() => {
-                            // A scroll cancels the touch click without changing the selection.
-                            if (touchSlot.current === sl.startMin) {
-                              touchSlot.current = null;
-                              setSlotSelected(sl.startMin, !selectedSet.has(sl.startMin));
-                            }
-                          }}
                           onKeyDown={(e) => {
                             if (disabled) return;
                             if (e.key === ' ' || e.key === 'Enter') {
@@ -643,8 +687,7 @@ export function DayDetailModal({
                             }
                           }}
                         >
-                          <span className="fa-slot-start">{sl.startStr}</span>
-                          {sl.isLunch ? '점심' : covered ? covered.label : null}
+                          {disabled && <span className="fa-slot-status">{sl.isLunch ? '점심' : covered.label}</span>}
                           {isHovered && (
                             <span className={`fa-slot-pill ${pillAlignClass}`}>
                               {sl.label}
@@ -654,13 +697,24 @@ export function DayDetailModal({
                         </button>
                       );
                     })}
+                    <div className="fa-slot-blocks" aria-hidden="true" style={{ gridTemplateColumns: colTemplate }}>
+                      {blocked.map(({ start, span, label }) => (
+                        <span
+                          key={start}
+                          className={span === 1 ? 'single' : undefined}
+                          style={{ gridColumn: `${start + 1} / span ${span}` }}
+                        >
+                          {label}
+                        </span>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
             );
           })()}
 
-          <div className="fa-slot-summary">
+          <div className="fa-slot-summary" aria-live="polite">
             <span>
               {selH > 0 ? (
                 <>
@@ -669,7 +723,7 @@ export function DayDetailModal({
               ) : (
                 <span className="fa-mute">
                   <span className="fa-slot-desktop-help">위 시간표에서 조정할 30분 박스를 클릭하거나 드래그해 선택하세요.</span>
-                  <span className="fa-slot-touch-help">시작 시각을 누르면 30분씩 선택됩니다. 다시 누르면 해제됩니다.</span>
+                  <span className="fa-slot-touch-help">한 칸은 30분입니다. 누르거나 좌우로 드래그해 선택·해제하세요.</span>
                 </span>
               )}
             </span>
