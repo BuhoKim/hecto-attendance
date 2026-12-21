@@ -1904,7 +1904,7 @@ export function OvertimeView({
       return next;
     });
   const pendingAccruals = isLead ? accrualItemsForLead(db, actor, today, { teamFilter: otTeam }) : [];
-  const [accrualView, setAccrualView] = useState(() => (pendingAccruals.length > 0 ? 'pending' : 'date'));
+  const [accrualView, setAccrualView] = useState('pending');
   const dayAccrualRows = isLead ? accrualItemsForLead(db, actor, today, { teamFilter: otTeam, date: accrualDate }) : [];
   const dayPendingAccruals = dayAccrualRows.filter((r) => r.accrualStatus === 'pending' && r.pendingOt > 0);
   const activeAccrualRows = accrualView === 'pending' ? pendingAccruals : dayAccrualRows;
