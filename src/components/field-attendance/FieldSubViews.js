@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { AlertTriangle, Calendar, CheckCircle2, Clock, Megaphone } from 'lucide-react';
 import {
   WEEKDAY_LABELS,
+  accrualItemsForLead,
   addDays,
   calcDayForMember,
   calcProjectedOtForTimes,
@@ -60,6 +61,7 @@ function CompactDayChips({ day }) {
   else if (day.shortfall > 0) chips.push(['red', '부족']);
   if (day.cancelPendingAdj > 0) chips.push(['wait', '취소중']);
   if (day.pendingAdj > 0) chips.push(['wait', '대기']);
+  if (day.pendingOt > 0) chips.push(['wait', `대기+${Number(fh(day.pendingOt))}h`]);
   if (day.ot > 0) chips.push(['amber', `+${Number(fh(day.ot))}h`]);
   if (used > 0) chips.push(['blue', `-${Number(fh(used))}h`]);
   day.leaves.forEach((leave) => {
@@ -396,6 +398,123 @@ export function NoticeBoard({
   );
 }
 
+function ProjectRosterCard({ db, actor, today }) {
+  const [showUnassigned, setShowUnassigned] = useState(false);
+  const [expanded, setExpanded] = useState(true);
+  const activeMembers = (db.members || []).filter((m) => m.role !== 'admin' && isActiveOn(m, today));
+  const projects = (db.projects || []).filter((p) => p.active);
+  const mySeg = segAt(actor, today);
+  const myProj = projects.find((p) => p.id === mySeg?.projectId) || null;
+  const unassigned = [];
+  const byProj = new Map(projects.map((p) => [p.id, []]));
+
+  activeMembers.forEach((m) => {
+    const s = segAt(m, today);
+    if (s?.projectId && byProj.has(s.projectId)) {
+      byProj.get(s.projectId).push({ m, teamId: s.teamId || m.dept });
+    } else {
+      unassigned.push({ m, teamId: s?.teamId || m.dept });
+    }
+  });
+
+  const shortTeam = (t = '') => String(t).replace('사업관리 ', '').trim();
+
+  return (
+    <section className="fa-card fa-proj-roster-card">
+      <div className="fa-card-header" style={{ marginBottom: expanded ? 8 : 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span className="fa-card-title" style={{ fontSize: 14 }}>프로젝트 배정 현황</span>
+          <span className="fa-badge gray">내 소속: {mySeg?.teamId || actor.dept || '-'}</span>
+          {myProj ? (
+            <span className="fa-badge blue">
+              내 프로젝트:{' '}
+              <span className="fa-pj" style={{ '--c': myProj.color, marginLeft: 4 }}>
+                {myProj.name}
+              </span>
+            </span>
+          ) : (
+            <span className="fa-badge wait">내 프로젝트: 미배정</span>
+          )}
+        </div>
+        <button type="button" className="fa-btn sm" onClick={() => setExpanded((v) => !v)}>
+          {expanded ? '접기 ▴' : `전체 배정 보기 (${projects.length}개) ▾`}
+        </button>
+      </div>
+
+      {expanded && (
+        <div className="fa-proj-roster-grid">
+          {projects.length === 0 ? (
+            <span className="fa-small fa-mute">등록된 활성 프로젝트가 없습니다.</span>
+          ) : (
+            projects.map((p) => {
+              const list = byProj.get(p.id) || [];
+              const isMine = myProj?.id === p.id;
+              return (
+                <div key={p.id} className={`fa-proj-roster-item ${isMine ? 'mine' : ''}`}>
+                  <div className="fa-proj-roster-head">
+                    <span className="fa-pj" style={{ '--c': p.color }}>
+                      {p.name}
+                    </span>
+                    <span className="fa-badge gray">{list.length}명</span>
+                  </div>
+                  <div className="fa-proj-roster-members">
+                    {list.length === 0 ? (
+                      <span className="fa-small fa-mute">배정 인원 없음</span>
+                    ) : (
+                      list.map(({ m, teamId }) => (
+                        <span
+                          key={m.id}
+                          className={`fa-badge ${m.id === actor.id ? 'blue' : 'gray'}`}
+                          style={{ fontSize: 11 }}
+                        >
+                          {m.name} ({shortTeam(teamId)})
+                        </span>
+                      ))
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+          <div className="fa-proj-roster-item">
+            <div className="fa-proj-roster-head">
+              <span className="fa-small" style={{ fontWeight: 700, color: 'var(--text-2)' }}>
+                미배정
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span className="fa-badge gray">{unassigned.length}명</span>
+                {unassigned.length > 0 && (
+                  <button
+                    type="button"
+                    className="fa-btn sm"
+                    style={{ minHeight: 22, padding: '1px 7px', fontSize: 11 }}
+                    onClick={() => setShowUnassigned((v) => !v)}
+                  >
+                    {showUnassigned ? '숨기기' : '명단'}
+                  </button>
+                )}
+              </div>
+            </div>
+            {showUnassigned && unassigned.length > 0 && (
+              <div className="fa-proj-roster-members">
+                {unassigned.map(({ m, teamId }) => (
+                  <span
+                    key={m.id}
+                    className={`fa-badge ${m.id === actor.id ? 'blue' : 'gray'}`}
+                    style={{ fontSize: 11 }}
+                  >
+                    {m.name} ({shortTeam(teamId)})
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function MyAttendanceView({
   db,
   actor,
@@ -434,6 +553,7 @@ export function MyAttendanceView({
   const leadHi = isLead ? highBalanceForLead(db, actor, today) : [];
 
   let mOt = 0;
+  let mPendingOt = 0;
   let mUsed = 0;
   let mLeave = 0;
   let mMissing = 0;
@@ -441,6 +561,7 @@ export function MyAttendanceView({
   for (let d = f; d <= l; d = addDays(d, 1)) {
     const c = calcDayForMember(db, actor, d, today);
     mOt += c.ot;
+    mPendingOt += c.pendingOt || 0;
     mUsed += c.approvedAdj;
     mLeave += c.leaveH;
     if (c.missingOut && !c.appeal) {
@@ -621,6 +742,8 @@ export function MyAttendanceView({
         />
       </MobileFold>
 
+      <ProjectRosterCard db={db} actor={actor} today={today} />
+
       <section className="fa-kpi-grid">
         <div className={`fa-kpi-card ${rs.bal > hiHours ? 'warn-hi' : ''}`} style={{ '--kpi-accent': balAccent }}>
           <div className="fa-kpi-head">
@@ -661,7 +784,7 @@ export function MyAttendanceView({
 
         <div className="fa-kpi-card" style={{ '--kpi-accent': 'var(--amber)' }}>
           <div className="fa-kpi-head">
-            <span className="fa-kpi-label">{isMob ? '이번 달 발생' : '이번 달 조정 발생 (캡스 자동)'}</span>
+            <span className="fa-kpi-label">{isMob ? '이번 달 발생' : '이번 달 조정 발생 (승인 반영)'}</span>
             <div className="fa-kpi-icon amber">
               <Clock size={16} />
             </div>
@@ -670,7 +793,17 @@ export function MyAttendanceView({
             +{fh(mOt)}
             <small>시간</small>
           </div>
-          <div className="fa-kpi-sub">{isMob ? '30분 단위 자동 적립' : '적용 퇴근시각 +30분 이상 시 0.5h 단위'}</div>
+          <div className="fa-kpi-sub">
+            {mPendingOt > 0 ? (
+              <span style={{ color: 'var(--amber)', fontWeight: 700 }}>
+                팀장 승인 대기 +{fh(mPendingOt)}h
+              </span>
+            ) : isMob ? (
+              '팀장 승인 후 적립'
+            ) : (
+              '적용 퇴근 +30분 이상 · 팀장 승인 후 반영'
+            )}
+          </div>
         </div>
 
         <div className="fa-kpi-card" style={{ '--kpi-accent': 'var(--green)' }}>
@@ -790,6 +923,12 @@ export function MyAttendanceView({
                         </span>
                       ))}
                       {c.ot > 0 && <span className="fa-badge amber">+{fh(c.ot)}h</span>}
+                      {c.pendingOt > 0 && <span className="fa-badge wait">대기+{fh(c.pendingOt)}h</span>}
+                      {c.accrualStatus === 'rejected' && c.rawOt > 0 && (
+                        <span className="fa-badge gray" style={{ textDecoration: 'line-through' }}>
+                          +{fh(c.rawOt)}h
+                        </span>
+                      )}
                       {c.approvedAdj - c.cancelPendingAdj > 0 && (
                         <span className="fa-badge blue">-{fh(c.approvedAdj - c.cancelPendingAdj)}h</span>
                       )}
@@ -951,6 +1090,11 @@ export function MyAttendanceView({
                         </td>
                         <td className="n" data-label="발생">
                           +{fh(st.ot)}
+                          {st.pendingOt > 0 && (
+                            <div className="fa-small" style={{ color: 'var(--amber)' }}>
+                              대기 +{fh(st.pendingOt)}
+                            </div>
+                          )}
                         </td>
                         <td className="n" data-label="수동보정">
                           {st.manual ? (
@@ -1007,6 +1151,7 @@ export function TeamAttendanceView({
   onViewNotice,
   onSwitchTab,
 }) {
+  const [projFilter, setProjFilter] = useState('all');
   const [y, m] = ym;
   const f = ds(y, m, 1);
   const l = ds(y, m, new Date(y, m, 0).getDate());
@@ -1014,13 +1159,27 @@ export function TeamAttendanceView({
   for (let d = f; d <= l; d = addDays(d, 1)) days.push(d);
 
   const isLead = actor.role === 'lead' || actor.role === 'admin';
-  const rows = (db.members || []).filter(
-    (x) =>
-      x.role !== 'admin' &&
-      (!x.joinDate || x.joinDate <= l) &&
-      (!x.leaveDate || x.leaveDate >= f) &&
-      (x.assign || []).some((s) => normalizeTeamKey(s.teamId) === normalizeTeamKey(activeTeamId) && (!s.from || s.from <= l) && (!s.to || s.to >= f))
-  );
+  const rows = (db.members || []).filter((x) => {
+    if (x.role === 'admin') return false;
+    if (x.joinDate && x.joinDate > l) return false;
+    if (x.leaveDate && x.leaveDate < f) return false;
+    if (
+      !(x.assign || []).some(
+        (s) =>
+          normalizeTeamKey(s.teamId) === normalizeTeamKey(activeTeamId) &&
+          (!s.from || s.from <= l) &&
+          (!s.to || s.to >= f)
+      )
+    ) {
+      return false;
+    }
+    if (projFilter !== 'all') {
+      const seg = segAt(x, l) || segAt(x, f);
+      const pid = seg?.projectId || '';
+      if (projFilter === '__none__' ? Boolean(pid) : pid !== projFilter) return false;
+    }
+    return true;
+  });
 
   const projOf = (pid) => (db.projects || []).find((p) => p.id === pid);
   const warnDays = db.settings?.warnDays ?? 20;
@@ -1200,6 +1359,20 @@ export function TeamAttendanceView({
                   {t.name}
                 </option>
               ))}
+            </select>
+            <select
+              className="fa-select"
+              aria-label="프로젝트 필터"
+              value={projFilter}
+              onChange={(e) => setProjFilter(e.target.value)}
+            >
+              <option value="all">전체 프로젝트</option>
+              {(db.projects || []).filter((p) => p.active).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+              <option value="__none__">프로젝트 미배정</option>
             </select>
             <button type="button" className="fa-btn sm" aria-label="이전 달" onClick={() => onShiftMonth(-1)}>
               ◀
@@ -1423,6 +1596,7 @@ export function TeamAttendanceView({
                                   </span>
                                 ))}
                                 {c.ot > 0 && <span className="fa-badge amber">+{fh(c.ot)}</span>}
+                                {c.pendingOt > 0 && <span className="fa-badge wait">+{fh(c.pendingOt)}대기</span>}
                                 {c.approvedAdj - c.cancelPendingAdj > 0 && (
                                   <span className="fa-badge blue">-{fh(c.approvedAdj - c.cancelPendingAdj)}</span>
                                 )}
@@ -1548,6 +1722,8 @@ export function OvertimeView({
   onApproveCancelAdj,
   onKeepCancelAdj,
   onDecideAppeal,
+  onDecideAccrual,
+  onBulkDecideAccrual,
   onSaveSettings,
   onOpenRoundModal,
   onOpenBulkRound,
@@ -1557,6 +1733,17 @@ export function OvertimeView({
   const [defMonths, setDefMonths] = useState(db.settings?.defaultRoundMonths || 3);
   const [warnDays, setWarnDays] = useState(db.settings?.warnDays ?? 20);
   const [hiHours, setHiHours] = useState(db.settings?.hiHours ?? 20);
+  const [accrualStartDate, setAccrualStartDate] = useState(db.settings?.accrualApprovalStartDate || '2026-12-21');
+  const yesterday = addDays(today, -1);
+  const [accrualDate, setAccrualDate] = useState(yesterday);
+  const pendingAccruals = isLead ? accrualItemsForLead(db, actor, today, { teamFilter: otTeam }) : [];
+  const [accrualView, setAccrualView] = useState(() => (pendingAccruals.length > 0 ? 'pending' : 'date'));
+  const dayAccrualRows = isLead ? accrualItemsForLead(db, actor, today, { teamFilter: otTeam, date: accrualDate }) : [];
+  const dayPendingAccruals = dayAccrualRows.filter((r) => r.accrualStatus === 'pending' && r.pendingOt > 0);
+  const activeAccrualRows = accrualView === 'pending' ? pendingAccruals : dayAccrualRows;
+  const activePendingTargets = accrualView === 'pending' ? pendingAccruals : dayPendingAccruals;
+  const accrualCutoff = db.settings?.accrualApprovalStartDate || '2026-12-21';
+  const isBeforeAccrualStart = accrualView === 'date' && accrualDate < accrualCutoff;
 
   let list = (db.members || []).filter((m) => m.role !== 'admin' && isActiveOn(m, today));
   if (!isLead) list = list.filter((m) => m.id === actor.id);
@@ -1652,6 +1839,180 @@ export function OvertimeView({
           </>
         )}
       </MobileFold>
+
+      {isLead && (
+        <div className="fa-card">
+          <div className="fa-card-header">
+            <div>
+              <div className="fa-card-title">
+                발생 조정시간 승인함 ({pendingAccruals.length}건 대기)
+              </div>
+              <div className="fa-card-subtitle">
+                전날 및 미승인 일자의 팀원 퇴근시간과 예상 발생 조정시간(+0.5h 단위)을 확인하고 승인해야 잔여에 반영됩니다. ({accrualCutoff}부터 적용)
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div className="fa-filter-tabs" style={{ padding: 3 }}>
+                <button
+                  type="button"
+                  className={`fa-filter-tab ${accrualView === 'pending' ? 'active' : ''}`}
+                  style={{ padding: '5px 10px', fontSize: 12 }}
+                  onClick={() => setAccrualView('pending')}
+                >
+                  미승인 대기 ({pendingAccruals.length})
+                </button>
+                <button
+                  type="button"
+                  className={`fa-filter-tab ${accrualView === 'date' ? 'active' : ''}`}
+                  style={{ padding: '5px 10px', fontSize: 12 }}
+                  onClick={() => setAccrualView('date')}
+                >
+                  일자별 퇴근 확인
+                </button>
+              </div>
+              {accrualView === 'date' && (
+                <>
+                  <input
+                    type="date"
+                    className="fa-input"
+                    style={{ width: 142 }}
+                    max={today}
+                    value={accrualDate}
+                    onChange={(e) => e.target.value && setAccrualDate(e.target.value)}
+                  />
+                  <button type="button" className="fa-btn sm" onClick={() => setAccrualDate(yesterday)}>
+                    전날 ({yesterday.slice(5)})
+                  </button>
+                </>
+              )}
+              {activePendingTargets.length > 0 && (
+                <button
+                  type="button"
+                  className="fa-btn primary sm"
+                  onClick={() => onBulkDecideAccrual?.(activePendingTargets, 'approved')}
+                >
+                  예상 발생 일괄 승인 ({activePendingTargets.length}건)
+                </button>
+              )}
+            </div>
+          </div>
+
+          {isBeforeAccrualStart && (
+            <div className="fa-info-banner" style={{ marginBottom: 10 }}>
+              <span>
+                선택하신 {accrualDate}는 승인제 적용 시작일({accrualCutoff}) 이전이라 기존 자동 적립분이 그대로 유지됩니다.
+              </span>
+            </div>
+          )}
+
+          <div className="fa-table-wrap m-card-wrap">
+            <table className="fa-table m-cards">
+              <thead>
+                <tr>
+                  <th>이름 · 팀</th>
+                  <th>날짜</th>
+                  <th>적용 일정</th>
+                  <th>출근 ~ 퇴근</th>
+                  <th className="n">예상 발생</th>
+                  <th>상태</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {activeAccrualRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="fa-mute">
+                      {accrualView === 'pending'
+                        ? '승인 대기 중인 발생 조정 내역이 없습니다.'
+                        : `${accrualDate} 기준 조회된 팀원이 없습니다.`}
+                    </td>
+                  </tr>
+                ) : (
+                  activeAccrualRows.map((it) => {
+                    const stBadge =
+                      it.accrualStatus === 'approved'
+                        ? ['green', `승인완료 (+${fh(it.ot)}h)`]
+                        : it.accrualStatus === 'rejected'
+                          ? ['red', '반려됨']
+                          : it.accrualStatus === 'pending'
+                            ? ['wait', '승인대기']
+                            : it.accrualStatus === 'auto'
+                              ? ['amber', `기존 자동적립 (+${fh(it.ot)}h)`]
+                              : ['gray', '발생 없음'];
+                    const canDecide = it.rawOt > 0 || Boolean(it.accrualReview);
+                    return (
+                      <tr key={`${it.m.id}_${it.d}`}>
+                        <td className="m-head" data-label="이름 · 팀">
+                          <b>{it.m.name}</b> <small className="fa-mute">{it.seg?.teamId || it.m.dept}</small>
+                        </td>
+                        <td className="fa-nw" data-label="날짜">
+                          {it.d} ({WEEKDAY_LABELS[dow(it.d)]})
+                        </td>
+                        <td className="fa-nw" data-label="적용 일정">
+                          {it.sch ? `${it.sch.inTime}~${it.sch.outTime}` : <span className="fa-mute">휴무</span>}
+                        </td>
+                        <td className="fa-nw fa-num" data-label="출근 ~ 퇴근">
+                          {it.effIn || it.effOut ? (
+                            <>
+                              {it.effIn || '-'} ~ <b>{it.effOut || (it.missingOut ? '미태그' : '-')}</b>
+                            </>
+                          ) : (
+                            <span className="fa-mute">출입 기록 없음</span>
+                          )}
+                        </td>
+                        <td className="n fa-num" data-label="예상 발생">
+                          {it.rawOt > 0 ? (
+                            <span className="fa-badge amber">+{fh(it.rawOt)}h</span>
+                          ) : (
+                            <span className="fa-mute">0.0h</span>
+                          )}
+                        </td>
+                        <td className="fa-nw" data-label="상태">
+                          <span className={`fa-badge ${stBadge[0]}`}>{stBadge[1]}</span>
+                        </td>
+                        <td className="fa-nw m-actions" data-label="처리">
+                          {canDecide && it.accrualStatus !== 'auto' && (
+                            <>
+                              {it.accrualStatus !== 'approved' && (
+                                <button
+                                  type="button"
+                                  className="fa-approve-btn"
+                                  onClick={() => onDecideAccrual?.(it, 'approved')}
+                                >
+                                  승인
+                                </button>
+                              )}{' '}
+                              {it.accrualStatus !== 'rejected' && (
+                                <button
+                                  type="button"
+                                  className="fa-reject-btn"
+                                  onClick={() => onDecideAccrual?.(it, 'rejected')}
+                                >
+                                  반려
+                                </button>
+                              )}{' '}
+                              {(it.accrualStatus === 'approved' || it.accrualStatus === 'rejected') && (
+                                <button
+                                  type="button"
+                                  className="fa-btn sm"
+                                  style={{ minHeight: 26, padding: '2px 7px', fontSize: 11 }}
+                                  onClick={() => onDecideAccrual?.(it, 'pending')}
+                                >
+                                  초기화
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {isLead && (
         <div className="fa-two-col">
@@ -1882,10 +2243,20 @@ export function OvertimeView({
                   />
                   h↑
                 </label>
+                <label className="fa-small fa-subt">
+                  발생 승인일{' '}
+                  <input
+                    type="date"
+                    className="fa-input"
+                    style={{ width: 134, display: 'inline-block' }}
+                    value={accrualStartDate}
+                    onChange={(e) => e.target.value && setAccrualStartDate(e.target.value)}
+                  />
+                </label>
                 <button
                   type="button"
                   className="fa-btn sm"
-                  onClick={() => onSaveSettings({ defaultRoundMonths: defMonths, warnDays, hiHours })}
+                  onClick={() => onSaveSettings({ defaultRoundMonths: defMonths, warnDays, hiHours, accrualApprovalStartDate: accrualStartDate })}
                 >
                   기준 저장
                 </button>
@@ -1982,8 +2353,13 @@ export function OvertimeView({
                           <span className="fa-small fa-mute">미예약</span>
                         )}
                       </td>
-                      <td className="n fa-num" data-label="적립(캡스)">
+                      <td className="n fa-num" data-label="적립(승인)">
                         +{fh(st.ot)}
+                        {st.pendingOt > 0 && (
+                          <div className="fa-small" style={{ color: 'var(--amber)' }}>
+                            대기 +{fh(st.pendingOt)}
+                          </div>
+                        )}
                       </td>
                       <td className="n fa-num" data-label="수동보정">
                         {st.manual ? (
@@ -2041,6 +2417,8 @@ export function AdminManageView({
   onDeleteHoliday,
 }) {
   const [bkTeam, setBkTeam] = useState(activeTeamId);
+  const [boardGroupBy, setBoardGroupBy] = useState('team');
+  const [peopleProjFilter, setPeopleProjFilter] = useState('all');
   const [newPjName, setNewPjName] = useState('');
   const [newPjColor, setNewPjColor] = useState('#5FA971');
   const [newHolDate, setNewHolDate] = useState(today);
@@ -2116,59 +2494,133 @@ export function AdminManageView({
             <button type="button" className="fa-btn sm" disabled={selIds.length === 0} onClick={onClearPick}>
               선택 해제
             </button>
+            <div className="fa-filter-tabs" style={{ padding: 3 }}>
+              <button
+                type="button"
+                className={`fa-filter-tab ${boardGroupBy === 'team' ? 'active' : ''}`}
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={() => setBoardGroupBy('team')}
+              >
+                팀별 보기
+              </button>
+              <button
+                type="button"
+                className={`fa-filter-tab ${boardGroupBy === 'project' ? 'active' : ''}`}
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={() => setBoardGroupBy('project')}
+              >
+                프로젝트별 보기
+              </button>
+            </div>
             <span className="fa-sp" />
             <span className="fa-small fa-mute">과거 기록은 이전 팀에 남고 적용일부터 새 팀으로 집계됩니다.</span>
           </div>
 
-          <div className="fa-board-grid">
-            {cols.map((c) => {
-              const groups = {};
-              c.ms.forEach((m) => {
-                const s = segAt(m, today) || m.assign[m.assign.length - 1];
-                const pid = s?.projectId || '';
-                (groups[pid] = groups[pid] || []).push(m);
-              });
-              const groupKeys = Object.keys(groups);
-              return (
-                <div key={c.id || '__retired'} className="fa-board-col">
-                  <div className="fa-board-col-head">
-                    <span>{c.name}</span>
-                    <span className="fa-badge gray">{c.ms.length}명</span>
-                  </div>
-                  {groupKeys.length === 0 ? (
-                    <span className="fa-small fa-mute">인원 없음</span>
-                  ) : (
-                    groupKeys.map((pid) => {
-                      const pj = projOf(pid);
-                      return (
-                        <div key={pid || '__unassigned'}>
-                          <div className="fa-pg-title">
-                            {pj ? pj.name : '프로젝트 미배정'} ({groups[pid].length})
-                          </div>
-                          {groups[pid].map((m) => (
-                            <div key={m.id} className={`fa-member-card ${selIds.includes(m.id) ? 'sel' : ''}`}>
-                              {c.id && (
-                                <input type="checkbox" checked={selIds.includes(m.id)} onChange={(e) => onTogglePick(m.id, e.target.checked)} />
-                              )}
-                              <div style={{ flex: 1 }}>
-                                <b>{m.name}</b> {renderEmpTypeBadge(m.empType)}
-                                {m.leaveDate && <div className="fa-small fa-mute">종료 {m.leaveDate}</div>}
-                              </div>
-                              {c.id && (
-                                <button type="button" className="fa-btn sm" onClick={() => onOpenMoveModal([m.id], activeTeamId)}>
-                                  이동
-                                </button>
-                              )}
+          {boardGroupBy === 'team' ? (
+            <div className="fa-board-grid">
+              {cols.map((c) => {
+                const groups = {};
+                c.ms.forEach((m) => {
+                  const s = segAt(m, today) || m.assign[m.assign.length - 1];
+                  const pid = s?.projectId || '';
+                  (groups[pid] = groups[pid] || []).push(m);
+                });
+                const groupKeys = Object.keys(groups);
+                return (
+                  <div key={c.id || '__retired'} className="fa-board-col">
+                    <div className="fa-board-col-head">
+                      <span>{c.name}</span>
+                      <span className="fa-badge gray">{c.ms.length}명</span>
+                    </div>
+                    {groupKeys.length === 0 ? (
+                      <span className="fa-small fa-mute">인원 없음</span>
+                    ) : (
+                      groupKeys.map((pid) => {
+                        const pj = projOf(pid);
+                        return (
+                          <div key={pid || '__unassigned'}>
+                            <div className="fa-pg-title">
+                              {pj ? pj.name : '프로젝트 미배정'} ({groups[pid].length})
                             </div>
-                          ))}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                            {groups[pid].map((m) => (
+                              <div key={m.id} className={`fa-member-card ${selIds.includes(m.id) ? 'sel' : ''}`}>
+                                {c.id && (
+                                  <input type="checkbox" checked={selIds.includes(m.id)} onChange={(e) => onTogglePick(m.id, e.target.checked)} />
+                                )}
+                                <div style={{ flex: 1 }}>
+                                  <b>{m.name}</b> {renderEmpTypeBadge(m.empType)}
+                                  {m.leaveDate && <div className="fa-small fa-mute">종료 {m.leaveDate}</div>}
+                                </div>
+                                {c.id && (
+                                  <button type="button" className="fa-btn sm" onClick={() => onOpenMoveModal([m.id], activeTeamId)}>
+                                    이동
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="fa-board-grid">
+              {(db.projects || [])
+                .filter((p) => p.active)
+                .map((p) => ({
+                  id: p.id,
+                  name: p.name,
+                  color: p.color,
+                  ms: actMembers.filter((m) => isActiveOn(m, today) && segAt(m, today)?.projectId === p.id),
+                }))
+                .concat([
+                  {
+                    id: '__unassigned',
+                    name: '프로젝트 미배정',
+                    color: null,
+                    ms: actMembers.filter((m) => isActiveOn(m, today) && !segAt(m, today)?.projectId),
+                  },
+                ])
+                .map((col) => (
+                  <div key={col.id} className="fa-board-col">
+                    <div className="fa-board-col-head">
+                      <span>
+                        {col.color ? (
+                          <span className="fa-pj" style={{ '--c': col.color }}>
+                            {col.name}
+                          </span>
+                        ) : (
+                          col.name
+                        )}
+                      </span>
+                      <span className="fa-badge gray">{col.ms.length}명</span>
+                    </div>
+                    {col.ms.length === 0 ? (
+                      <span className="fa-small fa-mute">인원 없음</span>
+                    ) : (
+                      col.ms.map((m) => {
+                        const seg = segAt(m, today);
+                        return (
+                          <div key={m.id} className={`fa-member-card ${selIds.includes(m.id) ? 'sel' : ''}`}>
+                            <input type="checkbox" checked={selIds.includes(m.id)} onChange={(e) => onTogglePick(m.id, e.target.checked)} />
+                            <div style={{ flex: 1 }}>
+                              <b>{m.name}</b> {renderEmpTypeBadge(m.empType)}
+                              <div className="fa-small fa-mute">{seg?.teamId || m.dept}</div>
+                            </div>
+                            <button type="button" className="fa-btn sm" onClick={() => onOpenMoveModal([m.id], seg?.teamId || activeTeamId)}>
+                              이동
+                            </button>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                ))}
+            </div>
+          )}
         </>
       )}
 
@@ -2178,6 +2630,20 @@ export function AdminManageView({
             <span className="fa-small fa-subt">
               실제 인사DB 연동 대상 {actMembers.length}명 · 신규 입사·퇴사 상태는 직원 관리(`sa_employees`)와 자동 동기화됩니다.
             </span>
+            <select
+              className="fa-select"
+              aria-label="프로젝트별 인원 필터"
+              value={peopleProjFilter}
+              onChange={(e) => setPeopleProjFilter(e.target.value)}
+            >
+              <option value="all">전체 프로젝트</option>
+              {(db.projects || []).filter((p) => p.active).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+              <option value="__none__">프로젝트 미배정</option>
+            </select>
           </div>
           <div className="fa-table-wrap m-card-wrap">
             <table className="fa-table m-cards">
@@ -2191,7 +2657,14 @@ export function AdminManageView({
                 </tr>
               </thead>
               <tbody>
-                {actMembers.map((m) => {
+                {actMembers
+                  .filter((m) => {
+                    if (peopleProjFilter === 'all') return true;
+                    const s = segAt(m, today) || m.assign[m.assign.length - 1];
+                    const pid = s?.projectId || '';
+                    return peopleProjFilter === '__none__' ? !pid : pid === peopleProjFilter;
+                  })
+                  .map((m) => {
                   const s = segAt(m, today) || m.assign[m.assign.length - 1];
                   const pj = s ? projOf(s.projectId) : null;
                   return (
@@ -2399,7 +2872,7 @@ export function AdminManageView({
                 <thead>
                   <tr>
                     <th>프로젝트</th>
-                    <th>현재 인원</th>
+                    <th>현재 인원 · 배정 명단</th>
                     <th>상태</th>
                     <th />
                   </tr>
@@ -2413,7 +2886,9 @@ export function AdminManageView({
                     </tr>
                   ) : (
                     (db.projects || []).map((p) => {
-                      const cnt = (db.members || []).filter((m) => isActiveOn(m, today) && segAt(m, today)?.projectId === p.id).length;
+                      const assigned = (db.members || []).filter(
+                        (m) => m.role !== 'admin' && isActiveOn(m, today) && segAt(m, today)?.projectId === p.id
+                      );
                       return (
                         <tr key={p.id}>
                           <td className="m-head" data-label="프로젝트">
@@ -2421,8 +2896,15 @@ export function AdminManageView({
                               {p.name}
                             </span>
                           </td>
-                          <td className="fa-num" data-label="현재 인원">
-                            {cnt}명
+                          <td data-label="배정 인원">
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                              <b className="fa-num">{assigned.length}명</b>
+                              {assigned.map((m) => (
+                                <span key={m.id} className="fa-badge gray" style={{ fontSize: 11 }}>
+                                  {m.name} ({String(segAt(m, today)?.teamId || m.dept).replace('사업관리 ', '')})
+                                </span>
+                              ))}
+                            </div>
                           </td>
                           <td data-label="상태">
                             <span className={`fa-badge ${p.active ? 'green' : 'gray'}`}>{p.active ? '사용중' : '보관'}</span>

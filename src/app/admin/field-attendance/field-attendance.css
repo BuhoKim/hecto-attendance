@@ -1596,3 +1596,64 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
   body:has(.fa-modal-wrap, .tracker-date-modal) { overflow: hidden; }
   .fa-shell .fa-local-refresh, .fa-shell .fa-toolbar-actions:has(> .fa-local-refresh:only-child) { display: none; }
 }
+
+.fa-proj-roster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.fa-proj-roster-item {
+  border: 1px solid var(--border);
+  background: var(--bg-card-2);
+  border-radius: 12px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fa-proj-roster-item.mine {
+  border-color: rgba(91, 136, 214, 0.45);
+  background: rgba(91, 136, 214, 0.08);
+}
+
+.fa-proj-roster-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.fa-proj-roster-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.fa-accrual-strip {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fa-transfer-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-1);
+}
+
+.fa-transfer-check input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--blue);
+  flex-shrink: 0;
+}

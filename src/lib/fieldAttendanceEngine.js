@@ -321,6 +321,13 @@ function getEngineCache(db) {
     }
   }
 
+  const accrualByEmpDate = new Map();
+  const accrualReviews = db.accrualReviews || [];
+  for (let i = 0; i < accrualReviews.length; i += 1) {
+    const ar = accrualReviews[i];
+    accrualByEmpDate.set(`${ar.empId}|${ar.date}`, ar);
+  }
+
   const manualByEmpRound = new Map();
   const manualList = db.manualAdjustments || [];
   for (let i = 0; i < manualList.length; i += 1) {
@@ -367,6 +374,7 @@ function getEngineCache(db) {
 
   cache = {
     appealsByEmpDate,
+    accrualByEmpDate,
     manualByEmpRound,
     adjsByEmpDate,
     periodByMember,
@@ -593,7 +601,7 @@ export function calcDayForMember(db, member, d, today) {
   const effOut = appeal && appeal.status === 'approved' && appeal.outTime ? appeal.outTime : (caps ? caps.outTime : null);
   const missingOut = !!(caps && caps.inTime && !caps.outTime && d < today && !(appeal && appeal.status === 'approved'));
 
-  const { ot, shortfall } = computeDayOtAndShortfall({
+  const { ot: rawOt, shortfall } = computeDayOtAndShortfall({
     db,
     kind,
     active,
@@ -606,11 +614,40 @@ export function calcDayForMember(db, member, d, today) {
     today,
   });
 
+  const accrualReview = cache
+    ? cache.accrualByEmpDate.get(empDateKey) || null
+    : (db.accrualReviews || []).find((ar) => ar.empId === member.id && ar.date === d) || null;
+  const accrualStartDate = db.settings?.accrualApprovalStartDate || '';
+  const requiresAccrualApproval =
+    db.settings?.accrualApprovalMode === 'leader' && (!accrualStartDate || d >= accrualStartDate);
+
+  let ot = rawOt;
+  let pendingOt = 0;
+  let accrualStatus = rawOt > 0 ? 'auto' : 'none';
+  if (accrualReview?.status === 'approved') {
+    ot = accrualReview.approvedHours != null ? Number(accrualReview.approvedHours) : rawOt;
+    accrualStatus = 'approved';
+  } else if (accrualReview?.status === 'rejected') {
+    ot = 0;
+    accrualStatus = 'rejected';
+  } else if (requiresAccrualApproval) {
+    ot = 0;
+    pendingOt = rawOt;
+    accrualStatus = rawOt > 0 ? 'pending' : 'none';
+  }
+
   const rec = (kind === 'work' || kind === 'holiday') && active ? Math.max(0, 8 + ot - approvedAdj) : 0;
   const real = kind === 'work' && active ? Math.max(0, 8 + ot - approvedAdj - leaveH) : 0;
   const memo = (db.memos?.[member.id] || {})[d] || '';
   const ovReason = (db.dayOverrides?.[member.id] || {})[d]?.reason || '';
   const noteLines = [
+    ...(accrualStatus === 'pending' && pendingOt > 0
+      ? [`[발생대기 +${fh(pendingOt)}h] 팀장 승인 대기중`]
+      : accrualStatus === 'approved' && ot > 0
+        ? [`[발생승인 +${fh(ot)}h] ${accrualReview?.by || '팀장'} 승인${accrualReview?.note ? ` · ${accrualReview.note}` : ''}`]
+        : accrualStatus === 'rejected' && rawOt > 0
+          ? [`[발생반려 (예상 +${fh(rawOt)}h)] ${accrualReview?.note || `${accrualReview?.by || '팀장'} 반려`}`]
+          : []),
     ...adjs
       .filter((a) => a.reason || a.cancelReason || a.timeRange)
       .map(
@@ -646,7 +683,11 @@ export function calcDayForMember(db, member, d, today) {
     effIn,
     effOut,
     missingOut,
+    rawOt,
     ot,
+    pendingOt,
+    accrualStatus,
+    accrualReview,
     shortfall,
     rec,
     real,
@@ -659,7 +700,7 @@ export function calcDayForMember(db, member, d, today) {
 
 export function roundStatsForMember(db, member, round, today) {
   if (!round?.start || !round?.end) {
-    return { ot: 0, manual: 0, used: 0, pending: 0, bal: 0, missing: 0 };
+    return { ot: 0, manual: 0, used: 0, pending: 0, pendingOt: 0, bal: 0, missing: 0 };
   }
   const cache = getEngineCache(db);
   const cacheKey = cache ? `${member.id}|${round.start}|${round.end}|${today}` : '';
@@ -670,6 +711,7 @@ export function roundStatsForMember(db, member, round, today) {
   let ot = 0;
   let used = 0;
   let pending = 0;
+  let pendingOt = 0;
   let missing = 0;
   for (let d = round.start; d <= round.end; d = nextIsoDay(d)) {
     if (!isActiveOn(member, d)) continue;
@@ -677,6 +719,7 @@ export function roundStatsForMember(db, member, round, today) {
     ot += c.ot;
     used += c.approvedAdj;
     pending += c.pendingAdj;
+    pendingOt += c.pendingOt;
     if (c.missingOut && !c.appeal) missing += 1;
   }
   const manual = cache
@@ -686,7 +729,7 @@ export function roundStatsForMember(db, member, round, today) {
         .filter((ma) => ma.empId === member.id && (ma.roundStart ? ma.roundStart === round.start : ma.roundNo === round.no))
         .reduce((s, ma) => s + Number(ma.hours || 0), 0);
   const bal = Math.round((ot + manual - used) * 10) / 10;
-  const res = { ot, manual, used, pending, bal, missing };
+  const res = { ot, manual, used, pending, pendingOt, bal, missing };
   if (cache) cache.roundStatsCache.set(cacheKey, res);
   return res;
 }
@@ -746,4 +789,84 @@ export function expiringForLead(db, actor, today, teamFilter = 'all') {
     })
     .filter(Boolean)
     .sort((a, b) => a.left - b.left || (a.nxt ? 1 : 0) - (b.nxt ? 1 : 0) || b.st.bal - a.st.bal);
+}
+
+/**
+ * List team members' daily checkout & accrual review items for lead approval.
+ * When `date` is provided, returns all active team members on that date.
+ * When `date` is omitted, returns all pending accrual items across active rounds (< today).
+ */
+export function accrualItemsForLead(db, actor, today, { teamFilter = 'all', date = null } = {}) {
+  const actorTeam = normalizeTeamKey(segAt(actor, today)?.teamId || actor?.dept || '');
+  const members = (db.members || []).filter((m) => m.role !== 'admin');
+  const startCutoff = db.settings?.accrualApprovalStartDate || '';
+  const items = [];
+
+  for (const m of members) {
+    if (date) {
+      if (!isActiveOn(m, date)) continue;
+      const seg = segAt(m, date);
+      const tKey = normalizeTeamKey(seg?.teamId || m.dept || '');
+      if (actor?.role !== 'admin' && tKey !== actorTeam) continue;
+      if (teamFilter !== 'all' && tKey !== normalizeTeamKey(teamFilter)) continue;
+      const c = calcDayForMember(db, m, date, today);
+      items.push({
+        m,
+        d: date,
+        seg,
+        sch: c.sch,
+        effIn: c.effIn,
+        effOut: c.effOut,
+        missingOut: c.missingOut,
+        rawOt: c.rawOt,
+        ot: c.ot,
+        pendingOt: c.pendingOt,
+        accrualStatus: c.accrualStatus,
+        accrualReview: c.accrualReview,
+      });
+      continue;
+    }
+
+    const r = curRound(db.rounds, m.id, today);
+    if (!r?.start || !r?.end) continue;
+    const fromD = startCutoff && startCutoff > r.start ? startCutoff : r.start;
+    const endD = r.end < today ? r.end : addDays(today, -1);
+    if (fromD > endD) continue;
+    for (let d = fromD; d <= endD; d = nextIsoDay(d)) {
+      if (!isActiveOn(m, d)) continue;
+      const seg = segAt(m, d);
+      const tKey = normalizeTeamKey(seg?.teamId || m.dept || '');
+      if (actor?.role !== 'admin' && tKey !== actorTeam) continue;
+      if (teamFilter !== 'all' && tKey !== normalizeTeamKey(teamFilter)) continue;
+      const c = calcDayForMember(db, m, d, today);
+      if (c.accrualStatus === 'pending' && c.pendingOt > 0) {
+        items.push({
+          m,
+          d,
+          seg,
+          sch: c.sch,
+          effIn: c.effIn,
+          effOut: c.effOut,
+          missingOut: c.missingOut,
+          rawOt: c.rawOt,
+          ot: c.ot,
+          pendingOt: c.pendingOt,
+          accrualStatus: c.accrualStatus,
+          accrualReview: c.accrualReview,
+        });
+      }
+    }
+  }
+
+  if (date) {
+    return items.sort(
+      (a, b) =>
+        (b.pendingOt > 0 ? 1 : 0) - (a.pendingOt > 0 ? 1 : 0) ||
+        (b.rawOt > 0 ? 1 : 0) - (a.rawOt > 0 ? 1 : 0) ||
+        String(a.m.name).localeCompare(String(b.m.name), 'ko')
+    );
+  }
+  return items.sort(
+    (a, b) => String(b.d).localeCompare(String(a.d)) || String(a.m.name).localeCompare(String(b.m.name), 'ko')
+  );
 }

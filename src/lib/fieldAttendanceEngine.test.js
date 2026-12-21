@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FIELD_TEAMS,
+  accrualItemsForLead,
   addDays,
   addMonths,
   buildWorkSlotsForSchedule,
@@ -303,4 +304,63 @@ test('FIELD_TEAMS, normalizeTeamKey, and external business dept helpers include 
   assert.equal(normalizeTeamKey('사업관리 4팀'), '사업관리 4팀');
   assert.equal(isExternalBusinessDept('사업관리 4팀'), true);
   assert.equal(isManagedAttendanceDept('사업관리 4팀'), true);
+});
+
+test('leader-approved accrual mode preserves pre-cutoff accruals and gates new accruals until approved', () => {
+  const db = baseDb();
+  db.adjRequests = [];
+  db.settings = {
+    ...db.settings,
+    accrualApprovalMode: 'leader',
+    accrualApprovalStartDate: '2026-12-21',
+  };
+  db.caps['20240101'] = {
+    '2026-12-18': { inTime: '10:00', outTime: '20:05' }, // +1.0h before cutoff -> auto preserved
+    '2026-12-21': { inTime: '10:00', outTime: '20:10' }, // +1.0h on cutoff -> pending
+    '2026-12-22': { inTime: '10:00', outTime: '21:05' }, // +2.0h after cutoff -> pending
+  };
+  db.accrualReviews = [];
+
+  const member = db.members[0];
+  const lead = db.members[1];
+  const today = '2026-12-23';
+
+  // Before cutoff: auto accrued
+  const dec18 = calcDayForMember(db, member, '2026-12-18', today);
+  assert.equal(dec18.ot, 1.0);
+  assert.equal(dec18.pendingOt, 0);
+  assert.equal(dec18.accrualStatus, 'auto');
+
+  // On/after cutoff without approval: ot is 0, pendingOt holds projected amount
+  const dec21Pending = calcDayForMember(db, member, '2026-12-21', today);
+  assert.equal(dec21Pending.rawOt, 1.0);
+  assert.equal(dec21Pending.ot, 0);
+  assert.equal(dec21Pending.pendingOt, 1.0);
+  assert.equal(dec21Pending.accrualStatus, 'pending');
+
+  const pendingList = accrualItemsForLead(db, lead, today);
+  assert.equal(pendingList.length, 2);
+  assert.equal(pendingList[0].d, '2026-12-22');
+  assert.equal(pendingList[1].d, '2026-12-21');
+
+  // Approve 12/21 and reject 12/22
+  const dbApproved = {
+    ...db,
+    accrualReviews: [
+      { id: 'ac_1', empId: '20240101', date: '2026-12-21', projectedHours: 1.0, approvedHours: 1.0, status: 'approved', by: '박재원' },
+      { id: 'ac_2', empId: '20240101', date: '2026-12-22', projectedHours: 2.0, approvedHours: 0, status: 'rejected', by: '박재원' },
+    ],
+  };
+  const dec21Approved = calcDayForMember(dbApproved, member, '2026-12-21', today);
+  assert.equal(dec21Approved.ot, 1.0);
+  assert.equal(dec21Approved.pendingOt, 0);
+  assert.equal(dec21Approved.accrualStatus, 'approved');
+
+  const dec22Rejected = calcDayForMember(dbApproved, member, '2026-12-22', today);
+  assert.equal(dec22Rejected.ot, 0);
+  assert.equal(dec22Rejected.pendingOt, 0);
+  assert.equal(dec22Rejected.accrualStatus, 'rejected');
+
+  const st = roundStatsForMember(dbApproved, member, curRound(dbApproved.rounds, '20240101', today), today);
+  assert.equal(st.ot, 2.0); // 1.0 (12/18 auto) + 1.0 (12/21 approved)
 });

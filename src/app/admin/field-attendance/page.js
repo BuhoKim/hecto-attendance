@@ -5,6 +5,7 @@ import { Calendar, Clock, RefreshCw, Sliders, Smartphone, Monitor, Users } from 
 import EmployeeAdminShell from '../employees/EmployeeAdminShell';
 import './field-attendance.css';
 import {
+  accrualItemsForLead,
   addDays,
   addMonths,
   curRound,
@@ -13,7 +14,9 @@ import {
   isActiveOn,
   nextRound,
   normalizeTeamKey,
+  roundStatsForMember,
   segAt,
+  sortedRounds,
 } from '@/lib/fieldAttendanceEngine';
 import { normalizeEmpNoKey } from '@/lib/dashboardUtils';
 import { isExecutivePosition, isLeaderPosition } from '@/lib/roleUtils';
@@ -203,6 +206,18 @@ function mergeOverlay(serverDb) {
       if (!deleted.has(m.id)) map.set(m.id, m);
     });
     next.manualAdjustments = Array.from(map.values());
+  }
+  if (missing.has('sa_field_accrual_reviews') && Array.isArray(ov.accrualReviews)) {
+    const deleted = new Set(ov.deletedAccrualKeys || []);
+    const map = new Map(
+      (serverDb.accrualReviews || [])
+        .filter((r) => !deleted.has(`${r.empId}|${r.date}`))
+        .map((r) => [`${r.empId}|${r.date}`, r])
+    );
+    ov.accrualReviews.forEach((r) => {
+      if (!deleted.has(`${r.empId}|${r.date}`)) map.set(`${r.empId}|${r.date}`, r);
+    });
+    next.accrualReviews = Array.from(map.values());
   }
   if (missing.has('sa_field_projects') && Array.isArray(ov.projects)) {
     const map = new Map((serverDb.projects || []).map((p) => [p.id, p]));
@@ -509,11 +524,12 @@ export default function FieldAttendanceAdminPage() {
 
   const pendCount = useMemo(() => {
     if (!db) return 0;
-    return (
+    const base =
       (db.adjRequests || []).filter((a) => a.status === 'pending' || a.status === 'cancel_pending').length +
-      (db.appeals || []).filter((a) => a.status === 'pending').length
-    );
-  }, [db]);
+      (db.appeals || []).filter((a) => a.status === 'pending').length;
+    if (!isLead || !actor) return base;
+    return base + accrualItemsForLead(db, actor, today).length;
+  }, [db, isLead, actor, today]);
 
   const expCount = useMemo(() => {
     if (!db || !actor || !isLead) return 0;
@@ -589,6 +605,102 @@ export default function FieldAttendanceAdminPage() {
       decision,
     });
     notify(decision === 'approved' ? '보정 요청을 승인하고 퇴근·조정 시간을 반영했어요' : '보정 요청을 반려했어요');
+  };
+
+  const handleDecideAccrual = async (item, status, note = '', approvedHours = null) => {
+    const empId = item.m?.id || item.empId;
+    const empName = item.m?.name || item.empName || empId;
+    const workDate = item.d || item.date;
+    const projectedHours = item.rawOt ?? item.projectedHours ?? 0;
+    const finalApproved = approvedHours != null ? approvedHours : projectedHours;
+    await postAction(
+      'decide_accrual',
+      {
+        empNo: empId,
+        empName,
+        workDate,
+        projectedHours,
+        approvedHours: finalApproved,
+        checkoutTime: item.effOut || item.checkoutTime || '',
+        scheduleEnd: item.sch?.outTime || item.scheduleEnd || '',
+        status,
+        note,
+      },
+      (ov) => {
+        ov.accrualReviews = ov.accrualReviews || [];
+        ov.deletedAccrualKeys = (ov.deletedAccrualKeys || []).filter((k) => k !== `${empId}|${workDate}`);
+        if (status === 'pending') {
+          ov.accrualReviews = ov.accrualReviews.filter((r) => !(r.empId === empId && r.date === workDate));
+          ov.deletedAccrualKeys.push(`${empId}|${workDate}`);
+        } else {
+          const nextRow = {
+            id: `ac_${empId}_${workDate}`,
+            empId,
+            date: workDate,
+            projectedHours,
+            approvedHours: status === 'approved' ? finalApproved : 0,
+            checkoutTime: item.effOut || '',
+            scheduleEnd: item.sch?.outTime || '',
+            status,
+            note,
+            by: actor?.name || '팀장',
+            at: today,
+          };
+          const idx = ov.accrualReviews.findIndex((r) => r.empId === empId && r.date === workDate);
+          if (idx >= 0) ov.accrualReviews[idx] = nextRow;
+          else ov.accrualReviews.push(nextRow);
+        }
+      }
+    );
+    notify(
+      status === 'approved'
+        ? `${empName} ${workDate} 조정 +${fh(finalApproved)}h를 승인했어요`
+        : status === 'rejected'
+          ? `${empName} ${workDate} 조정 발생을 반려했어요`
+          : `${empName} ${workDate} 발생 심사를 대기 상태로 되돌렸어요`
+    );
+  };
+
+  const handleBulkDecideAccrual = async (items, status = 'approved') => {
+    const targets = (items || []).filter((it) => (it.rawOt ?? 0) > 0);
+    if (!targets.length) return;
+    await postAction(
+      'bulk_decide_accrual',
+      {
+        status,
+        items: targets.map((it) => ({
+          empNo: it.m.id,
+          empName: it.m.name,
+          workDate: it.d,
+          projectedHours: it.rawOt,
+          approvedHours: it.rawOt,
+          checkoutTime: it.effOut || '',
+          scheduleEnd: it.sch?.outTime || '',
+        })),
+      },
+      (ov) => {
+        ov.accrualReviews = ov.accrualReviews || [];
+        targets.forEach((it) => {
+          const nextRow = {
+            id: `ac_${it.m.id}_${it.d}`,
+            empId: it.m.id,
+            date: it.d,
+            projectedHours: it.rawOt,
+            approvedHours: status === 'approved' ? it.rawOt : 0,
+            checkoutTime: it.effOut || '',
+            scheduleEnd: it.sch?.outTime || '',
+            status,
+            note: '',
+            by: actor?.name || '팀장',
+            at: today,
+          };
+          const idx = ov.accrualReviews.findIndex((r) => r.empId === it.m.id && r.date === it.d);
+          if (idx >= 0) ov.accrualReviews[idx] = nextRow;
+          else ov.accrualReviews.push(nextRow);
+        });
+      }
+    );
+    notify(`예상 발생 조정 ${targets.length}건을 일괄 ${status === 'approved' ? '승인' : '반려'}했어요`);
   };
 
   const handleSubmitAdj = async (member, date, slot, hours, reason, curBal, timeRange = '') => {
@@ -963,12 +1075,21 @@ export default function FieldAttendanceAdminPage() {
     notify('공지를 삭제했어요');
   };
 
-  const handleMoveMembers = async (movers, teamId, projectId, fromDate) => {
+  const handleMoveMembers = async (movers, teamId, projectId, fromDate, carryOver = false) => {
     const moves = movers.map((m) => {
       const last = m.assign?.[m.assign.length - 1];
       const nextProj = projectId === '__keep' ? last?.projectId || '' : projectId;
+      const empRounds = sortedRounds(db?.rounds, m.id);
+      const activeR = empRounds.find((r) => r.start <= fromDate && fromDate <= r.end) || null;
+      const prevEndedR = empRounds.filter((r) => r.end < fromDate).slice(-1)[0] || null;
+      const nextNo = empRounds.reduce((mx, x) => Math.max(mx, x.no), 0) + 1;
+      const prevBal =
+        carryOver && prevEndedR && activeR && activeR.start === fromDate
+          ? roundStatsForMember(db, m, prevEndedR, today).bal
+          : 0;
       return {
         empNo: m.id,
+        empName: m.name,
         teamId,
         projectId: nextProj,
         empType: m.empType,
@@ -976,21 +1097,52 @@ export default function FieldAttendanceAdminPage() {
         leaveDate: m.leaveDate,
         from: fromDate,
         to: null,
+        carryOver: Boolean(carryOver),
+        activeRound: activeR ? { no: activeR.no, start: activeR.start, end: activeR.end } : null,
+        newRoundNo: nextNo,
+        newRoundEnd: activeR?.end || null,
+        carryOverBalance: prevBal,
+        targetRoundStart: activeR?.start || fromDate,
+        targetRoundNo: activeR?.no || 1,
       };
     });
-    await postAction('move_members', { moves }, (ov) => {
+    await postAction('move_members', { moves, carryOver: Boolean(carryOver) }, (ov) => {
       ov.assigns = ov.assigns || {};
+      ov.rounds = ov.rounds || {};
+      ov.manualAdjustments = ov.manualAdjustments || [];
       movers.forEach((m, idx) => {
-        const list = (ov.assigns[m.id] || m.assign || []).map((a) => ({ ...a }));
+        const mv = moves[idx];
+        const list = (ov.assigns[m.id] || m.assign || [])
+          .filter((a) => a.from !== fromDate)
+          .map((a) => ({ ...a }));
         const last = list[list.length - 1];
         if (last && (!last.from || last.from < fromDate)) last.to = addDays(fromDate, -1);
-        list.push({ teamId, projectId: moves[idx].projectId, from: fromDate, to: null });
+        list.push({ teamId, projectId: mv.projectId, from: fromDate, to: null, carryOver: Boolean(carryOver) });
         ov.assigns[m.id] = list;
+
+        if (!carryOver && mv.activeRound && mv.activeRound.start < fromDate && fromDate <= mv.activeRound.end) {
+          const rList = (ov.rounds[m.id] || db.rounds[m.id] || []).map((r) => ({ ...r }));
+          const target = rList.find((r) => r.start === mv.activeRound.start);
+          if (target) target.end = addDays(fromDate, -1);
+          rList.push({ no: mv.newRoundNo, start: fromDate, end: mv.newRoundEnd, auto: false, editedBy: actor?.name });
+          ov.rounds[m.id] = rList;
+        } else if (carryOver && mv.carryOverBalance) {
+          ov.manualAdjustments.unshift({
+            id: `ma_tr_${Date.now()}_${idx}`,
+            empId: m.id,
+            roundStart: mv.targetRoundStart,
+            roundNo: mv.targetRoundNo,
+            hours: mv.carryOverBalance,
+            reason: '부서·프로젝트 이동 이관',
+            by: actor?.name || '관리자',
+            at: today,
+          });
+        }
       });
     });
     setSelIds([]);
     setModal(null);
-    notify(`${movers.length}명을 이동했어요`);
+    notify(`${movers.length}명을 이동했어요 (${carryOver ? '기존 조정시간 이관' : '새 차수 시작'})`);
   };
 
   const handleSaveSettings = async (patch) => {
@@ -1203,7 +1355,7 @@ export default function FieldAttendanceAdminPage() {
                   </select>
                 </label>
                 <label>
-                  조정 승인:
+                  조정 사용:
                   <select
                     className="fa-select"
                     style={{ minHeight: 28, padding: '2px 8px', fontSize: 12 }}
@@ -1212,6 +1364,18 @@ export default function FieldAttendanceAdminPage() {
                   >
                     <option value="leader">팀장 1클릭 승인</option>
                     <option value="auto">잔여내 즉시 반영</option>
+                  </select>
+                </label>
+                <label>
+                  조정 발생:
+                  <select
+                    className="fa-select"
+                    style={{ minHeight: 28, padding: '2px 8px', fontSize: 12 }}
+                    value={db.settings?.accrualApprovalMode || 'leader'}
+                    onChange={(e) => handleSaveSettings({ accrualApprovalMode: e.target.value })}
+                  >
+                    <option value="leader">팀장 승인 후 적립</option>
+                    <option value="auto">캡스 자동 적립</option>
                   </select>
                 </label>
               </div>
@@ -1308,6 +1472,8 @@ export default function FieldAttendanceAdminPage() {
                 onApproveCancelAdj={handleApproveCancelAdj}
                 onKeepCancelAdj={handleKeepCancelAdj}
                 onDecideAppeal={handleDecideAppeal}
+                onDecideAccrual={handleDecideAccrual}
+                onBulkDecideAccrual={handleBulkDecideAccrual}
                 onSaveSettings={handleSaveSettings}
                 onOpenRoundModal={(empId) => setModal({ type: 'round', empId })}
                 onOpenBulkRound={openBulkRoundModal}
@@ -1361,6 +1527,7 @@ export default function FieldAttendanceAdminPage() {
               onDeleteOverride={handleDeleteOverride}
               onSubmitAppeal={handleSubmitAppeal}
               onDecideAppeal={handleDecideAppeal}
+              onDecideAccrual={handleDecideAccrual}
               onSubmitAdj={handleSubmitAdj}
               onApproveAdj={handleApproveAdj}
               onRejectAdj={handleRejectAdj}

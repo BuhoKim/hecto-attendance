@@ -99,7 +99,7 @@ test('regular member adj_request rules enforce approval and ownership limits', (
 });
 
 test('regular member cannot run lead/admin actions while leads and admins can', () => {
-  for (const action of ['decide_appeal', 'save_round', 'bulk_reset_rounds', 'save_manual_adj', 'bulk_approve_adj', 'save_settings', 'move_members']) {
+  for (const action of ['decide_appeal', 'decide_accrual', 'bulk_decide_accrual', 'save_round', 'bulk_reset_rounds', 'save_manual_adj', 'bulk_approve_adj', 'save_settings', 'move_members']) {
     assert.ok(getFieldActionPermissionError(memberSession, action, { empNo: '20240101' }), `member should be blocked on ${action}`);
     assert.equal(getFieldActionPermissionError(leadSession, action, { empNo: '20240101' }), null, `lead should be allowed on ${action}`);
     assert.equal(getFieldActionPermissionError(adminSession, action, { empNo: '20240101' }), null, `admin should be allowed on ${action}`);

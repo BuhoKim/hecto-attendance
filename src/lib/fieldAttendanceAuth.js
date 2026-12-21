@@ -12,6 +12,8 @@ const LEAD_ONLY_ACTIONS = new Set([
   'delete_override',
   'save_period_schedule',
   'decide_appeal',
+  'decide_accrual',
+  'bulk_decide_accrual',
   'save_round',
   'delete_round',
   'bulk_reserve_rounds',

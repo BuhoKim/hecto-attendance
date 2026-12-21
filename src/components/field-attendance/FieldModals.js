@@ -55,6 +55,7 @@ export function DayDetailModal({
   onDeleteOverride,
   onSubmitAppeal,
   onDecideAppeal,
+  onDecideAccrual,
   onSubmitAdj,
   onApproveAdj,
   onRejectAdj,
@@ -388,6 +389,85 @@ export function DayDetailModal({
             <div className="fa-caps-sub">{outSub}</div>
           </div>
         </div>
+
+        {(c.rawOt > 0 || c.accrualReview) && (
+          <div className="fa-accrual-strip">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <span className="fa-small" style={{ fontWeight: 700 }}>
+                발생 조정시간:
+              </span>
+              <span className="fa-badge amber">예상 +{fh(c.rawOt)}h</span>
+              {c.accrualStatus === 'approved' && (
+                <span className="fa-badge green">팀장 승인 (+{fh(c.ot)}h 반영)</span>
+              )}
+              {c.accrualStatus === 'pending' && (
+                <span className="fa-badge wait">팀장 승인 대기중 (미반영)</span>
+              )}
+              {c.accrualStatus === 'rejected' && (
+                <span className="fa-badge red">발생 반려 (0.0h)</span>
+              )}
+              {c.accrualStatus === 'auto' && (
+                <span className="fa-badge gray">기존 자동 적립 (+{fh(c.ot)}h)</span>
+              )}
+            </div>
+            {isLead && onDecideAccrual && c.accrualStatus !== 'auto' && (
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                {c.accrualStatus !== 'approved' && (
+                  <button
+                    type="button"
+                    className="fa-approve-btn"
+                    disabled={busy}
+                    onClick={() =>
+                      runBusy(() =>
+                        onDecideAccrual(
+                          { m: member, d: date, rawOt: c.rawOt, effOut: c.effOut, sch: c.sch },
+                          'approved'
+                        )
+                      )
+                    }
+                  >
+                    발생 승인
+                  </button>
+                )}
+                {c.accrualStatus !== 'rejected' && (
+                  <button
+                    type="button"
+                    className="fa-reject-btn"
+                    disabled={busy}
+                    onClick={() =>
+                      runBusy(() =>
+                        onDecideAccrual(
+                          { m: member, d: date, rawOt: c.rawOt, effOut: c.effOut, sch: c.sch },
+                          'rejected'
+                        )
+                      )
+                    }
+                  >
+                    반려
+                  </button>
+                )}
+                {(c.accrualStatus === 'approved' || c.accrualStatus === 'rejected') && (
+                  <button
+                    type="button"
+                    className="fa-btn sm"
+                    style={{ minHeight: 26, padding: '2px 8px', fontSize: 11.5 }}
+                    disabled={busy}
+                    onClick={() =>
+                      runBusy(() =>
+                        onDecideAccrual(
+                          { m: member, d: date, rawOt: c.rawOt, effOut: c.effOut, sch: c.sch },
+                          'pending'
+                        )
+                      )
+                    }
+                  >
+                    대기 복원
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {canEdit && editOutOpen && (() => {
           const refIn = apIn || c.effIn || '10:00';
@@ -1644,8 +1724,15 @@ export function MoveMemberModal({ db, movers, defaultTeam, today, onClose, onCon
   const [teamId, setTeamId] = useState(defaultTeam || db.teams[0]?.id || '사업관리 1팀');
   const [projectId, setProjectId] = useState('__keep');
   const [fromDate, setFromDate] = useState(today);
+  const [carryOver, setCarryOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const nextMonthStart = addMonths(`${today.slice(0, 7)}-01`, 1);
+
+  const moverSummaries = movers.map((m) => {
+    const r = curRound(db.rounds, m.id, fromDate) || curRound(db.rounds, m.id, today);
+    const st = r ? roundStatsForMember(db, m, r, today) : { ot: 0, manual: 0, used: 0, bal: 0 };
+    return { m, r, st };
+  });
 
   return (
     <ModalWrap onClose={onClose}>
@@ -1676,6 +1763,7 @@ export function MoveMemberModal({ db, movers, defaultTeam, today, onClose, onCon
             프로젝트
             <select className="fa-select" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
               <option value="__keep">현재 프로젝트 유지</option>
+              <option value="">프로젝트 미배정</option>
               {(db.projects || []).filter((p) => p.active).map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -1697,6 +1785,27 @@ export function MoveMemberModal({ db, movers, defaultTeam, today, onClose, onCon
           </button>
         </div>
       </div>
+      <div className="fa-modal-box">
+        <label className="fa-transfer-check">
+          <input type="checkbox" checked={carryOver} onChange={(e) => setCarryOver(e.target.checked)} />
+          <span>
+            <b>기존 부서·프로젝트의 조정시간(발생·사용 잔여) 전부 이관하기</b>
+          </span>
+        </label>
+        <p className="fa-small fa-subt" style={{ margin: '6px 0 0' }}>
+          {carryOver
+            ? '체크됨: 기존 부서·프로젝트에서 발생하고 사용한 조정시간을 초기화하지 않고 이동 후에도 그대로 유지·이관합니다.'
+            : `미체크: 이동 전날(${addDays(fromDate, -1)})로 기존 차수를 마감해 두고, ${fromDate}부터 0.0h 새 차수로 시작합니다.`}
+        </p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+          {moverSummaries.map(({ m, st }) => (
+            <span key={m.id} className={`fa-badge ${carryOver ? 'green' : 'gray'}`} style={{ fontSize: 11 }}>
+              {m.name}: 현재 {fh(st.bal)}h (발생 +{fh(st.ot)}h / 사용 -{fh(st.used)}h) →{' '}
+              {carryOver ? '전부 이관' : '0.0h 새로 시작'}
+            </span>
+          ))}
+        </div>
+      </div>
       <footer>
         <span className="fa-sp" />
         <button type="button" className="fa-btn" onClick={onClose}>
@@ -1709,7 +1818,7 @@ export function MoveMemberModal({ db, movers, defaultTeam, today, onClose, onCon
           onClick={async () => {
             setBusy(true);
             try {
-              await onConfirm(movers, teamId, projectId, fromDate);
+              await onConfirm(movers, teamId, projectId, fromDate, carryOver);
             } finally {
               setBusy(false);
             }

@@ -102,9 +102,11 @@ export function getFieldAttendanceMigrationSql() {
   try {
     const basePath = path.join(process.cwd(), 'supabase', 'migrations', '20261214_create_field_attendance_tables.sql');
     const enhPath = path.join(process.cwd(), 'supabase', 'migrations', '20261217_field_attendance_enhancements.sql');
+    const accPath = path.join(process.cwd(), 'supabase', 'migrations', '20261221064531_field_accrual_reviews_and_transfer.sql');
     const parts = [];
     if (fs.existsSync(basePath)) parts.push(fs.readFileSync(basePath, 'utf8'));
     if (fs.existsSync(enhPath)) parts.push(fs.readFileSync(enhPath, 'utf8'));
+    if (fs.existsSync(accPath)) parts.push(fs.readFileSync(accPath, 'utf8'));
     if (parts.length) {
       cachedMigrationSql = parts.join('\n\n');
       return cachedMigrationSql;
@@ -868,6 +870,7 @@ export async function loadFieldAttendancePayload(
     fieldSettingsRows,
     fieldLogs,
     fieldManualAdjustments,
+    fieldAccrualReviews,
   ] = await Promise.all([
     supabase
       .from('sa_employees')
@@ -891,6 +894,7 @@ export async function loadFieldAttendancePayload(
     safeQuery('sa_field_settings', supabase.from('sa_field_settings').select('*').eq('key', 'default'), missingSet),
     safeQuery('sa_field_logs', supabase.from('sa_field_logs').select('*').order('created_at', { ascending: false }).limit(80), missingSet),
     safeQuery('sa_field_manual_adjustments', supabase.from('sa_field_manual_adjustments').select('*').order('created_at', { ascending: false }), missingSet),
+    safeQuery('sa_field_accrual_reviews', supabase.from('sa_field_accrual_reviews').select('*').order('work_date', { ascending: false }), missingSet),
   ]);
 
   if (empRes.error) throw empRes.error;
@@ -1025,8 +1029,9 @@ export async function loadFieldAttendancePayload(
           projectId: a.project_id || '',
           from: String(a.from_date).slice(0, 10),
           to: a.to_date ? String(a.to_date).slice(0, 10) : null,
+          carryOver: Boolean(a.carry_over),
         }))
-      : [{ teamId, projectId: '', from: joinDate, to: leaveDate }];
+      : [{ teamId, projectId: '', from: joinDate, to: leaveDate, carryOver: false }];
 
     const baseStart = baseSch.start && !(baseSch.start === '08:00' && (!baseSch.end || baseSch.end === '17:00'))
       ? baseSch.start
@@ -1143,10 +1148,28 @@ export async function loadFieldAttendancePayload(
   const settings = {
     otBreakRule: sRow.ot_break_rule || 'none',
     approvalMode: sRow.approval_mode || 'leader',
+    accrualApprovalMode: sRow.accrual_approval_mode || 'leader',
+    accrualApprovalStartDate: sRow.accrual_approval_start_date
+      ? String(sRow.accrual_approval_start_date).slice(0, 10)
+      : '2026-12-21',
     warnDays: Number(sRow.warn_days || 20),
     hiHours: Number(sRow.hi_hours || 20),
     defaultRoundMonths: Number(sRow.default_round_months || 3),
   };
+
+  const accrualReviews = (fieldAccrualReviews || []).map((r) => ({
+    id: r.id,
+    empId: empByKey.get(normalizeEmpNoKey(r.emp_no)) || String(r.emp_no).trim(),
+    date: String(r.work_date).slice(0, 10),
+    projectedHours: Number(r.projected_hours || 0),
+    approvedHours: r.approved_hours != null ? Number(r.approved_hours) : null,
+    checkoutTime: r.checkout_time || '',
+    scheduleEnd: r.schedule_end || '',
+    status: r.status || 'pending',
+    note: r.note || '',
+    by: r.decided_by || '',
+    at: String(r.decided_at || r.created_at || r.work_date).slice(0, 10),
+  }));
 
   const logs = (fieldLogs || []).map((l) => ({
     at: parseKstHm(l.created_at) ? `${String(l.created_at).slice(0, 10)} ${parseKstHm(l.created_at)}` : today,
@@ -1181,6 +1204,7 @@ export async function loadFieldAttendancePayload(
     caps,
     adjRequests,
     manualAdjustments,
+    accrualReviews,
     appeals,
     baseHolidays,
     customHolidays,
@@ -1727,8 +1751,94 @@ async function runFieldAttendanceAction(session, body) {
     return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
   }
 
+  if (action === 'decide_accrual') {
+    const empNo = String(p.empNo || '').trim();
+    const workDate = String(p.workDate || '').slice(0, 10);
+    const status = String(p.status || 'approved');
+    if (!empNo || !workDate) throw new Error('대상 직원과 날짜가 필요합니다.');
+    if (status === 'pending') {
+      const res = await runFieldOp('sa_field_accrual_reviews', () =>
+        supabase.from('sa_field_accrual_reviews').delete().eq('emp_no', empNo).eq('work_date', workDate)
+      );
+      await appendFieldLog(supabase, actorName, `${p.empName || empNo} ${workDate} 조정 발생 승인 대기 초기화`);
+      return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
+    }
+    if (status !== 'approved' && status !== 'rejected') {
+      throw new Error('올바르지 않은 승인 상태입니다.');
+    }
+    const projectedHours = Math.round(Number(p.projectedHours || 0) * 10) / 10;
+    const approvedHours =
+      status === 'approved'
+        ? Math.round(Number(p.approvedHours ?? projectedHours) * 10) / 10
+        : 0;
+    const id = p.id || `ac_${empNo}_${workDate}`;
+    const res = await runFieldOp('sa_field_accrual_reviews', () =>
+      supabase
+        .from('sa_field_accrual_reviews')
+        .upsert(
+          {
+            id,
+            emp_no: empNo,
+            work_date: workDate,
+            projected_hours: projectedHours,
+            approved_hours: approvedHours,
+            checkout_time: p.checkoutTime || null,
+            schedule_end: p.scheduleEnd || null,
+            status,
+            note: String(p.note || '').trim(),
+            decided_by: actorName,
+            decided_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'emp_no,work_date' }
+        )
+        .select()
+    );
+    await appendFieldLog(
+      supabase,
+      actorName,
+      `${p.empName || empNo} ${workDate} 조정 발생 ${status === 'approved' ? `+${approvedHours}h 승인` : '반려'}`
+    );
+    return { success: true, id, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
+  if (action === 'bulk_decide_accrual') {
+    const items = Array.isArray(p.items) ? p.items : [];
+    const status = p.status === 'rejected' ? 'rejected' : 'approved';
+    if (!items.length) return { success: true };
+    const nowIso = new Date().toISOString();
+    const rows = items.map((it) => {
+      const projected = Math.round(Number(it.projectedHours || 0) * 10) / 10;
+      return {
+        id: it.id || `ac_${it.empNo}_${it.workDate}`,
+        emp_no: String(it.empNo).trim(),
+        work_date: String(it.workDate).slice(0, 10),
+        projected_hours: projected,
+        approved_hours: status === 'approved' ? Math.round(Number(it.approvedHours ?? projected) * 10) / 10 : 0,
+        checkout_time: it.checkoutTime || null,
+        schedule_end: it.scheduleEnd || null,
+        status,
+        note: String(it.note || '').trim(),
+        decided_by: actorName,
+        decided_at: nowIso,
+        updated_at: nowIso,
+      };
+    });
+    const res = await runFieldOp('sa_field_accrual_reviews', () =>
+      supabase.from('sa_field_accrual_reviews').upsert(rows, { onConflict: 'emp_no,work_date' }).select()
+    );
+    await appendFieldLog(
+      supabase,
+      actorName,
+      `발생 조정 ${rows.length}건 일괄 ${status === 'approved' ? '승인' : '반려'}`
+    );
+    return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
+  }
+
   if (action === 'move_members') {
     const moves = Array.isArray(p.moves) ? p.moves : [];
+    const carryOver = Boolean(p.carryOver);
+    const todayStr = getKstDateKey();
     const rows = moves.map((mv) => ({
       emp_no: mv.empNo,
       team_name: normalizeTeamKey(mv.teamId),
@@ -1738,12 +1848,92 @@ async function runFieldAttendanceAction(session, body) {
       leave_date: mv.leaveDate || null,
       from_date: mv.from,
       to_date: mv.to || null,
+      carry_over: Boolean(mv.carryOver ?? carryOver),
       created_by: session.userId,
     }));
-    const res = await runFieldOp('sa_field_member_assignments', () =>
-      supabase.from('sa_field_member_assignments').insert(rows).select()
+    const res = await runFieldOp('sa_field_member_assignments', async () => {
+      for (const mv of moves) {
+        await supabase
+          .from('sa_field_member_assignments')
+          .delete()
+          .eq('emp_no', mv.empNo)
+          .eq('from_date', mv.from);
+        await supabase
+          .from('sa_field_member_assignments')
+          .update({ to_date: addDays(mv.from, -1), updated_at: new Date().toISOString() })
+          .eq('emp_no', mv.empNo)
+          .is('to_date', null)
+          .lt('from_date', mv.from);
+      }
+      return supabase.from('sa_field_member_assignments').insert(rows).select();
+    });
+
+    for (const mv of moves) {
+      const mvCarryOver = Boolean(mv.carryOver ?? carryOver);
+      if (!mvCarryOver && mv.activeRound && mv.activeRound.start < mv.from && mv.from <= mv.activeRound.end) {
+        const cappedEnd = addDays(mv.from, -1);
+        const newEnd = mv.newRoundEnd || mv.activeRound.end;
+        const nextNo = Number(mv.newRoundNo || Number(mv.activeRound.no || 1) + 1);
+        await runFieldOp('sa_field_rounds', () =>
+          supabase
+            .from('sa_field_rounds')
+            .upsert(
+              [
+                {
+                  emp_no: mv.empNo,
+                  round_no: Number(mv.activeRound.no || 1),
+                  start_date: mv.activeRound.start,
+                  end_date: cappedEnd,
+                  is_auto: false,
+                  edited_by: actorName,
+                  updated_at: new Date().toISOString(),
+                },
+                {
+                  emp_no: mv.empNo,
+                  round_no: nextNo,
+                  start_date: mv.from,
+                  end_date: newEnd,
+                  is_auto: false,
+                  edited_by: actorName,
+                  updated_at: new Date().toISOString(),
+                },
+              ],
+              { onConflict: 'emp_no,start_date' }
+            )
+            .select()
+        );
+        if (mv.from <= todayStr) {
+          await saveEmployeeOvertimeRound({
+            empNo: mv.empNo,
+            roundName: `${nextNo}차`,
+            startDate: mv.from,
+            endDate: newEnd,
+          });
+        }
+      } else if (mvCarryOver && Number(mv.carryOverBalance || 0) !== 0 && mv.targetRoundStart) {
+        const bal = Math.round(Number(mv.carryOverBalance) * 10) / 10;
+        await runFieldOp('sa_field_manual_adjustments', () =>
+          supabase
+            .from('sa_field_manual_adjustments')
+            .insert({
+              id: `ma_tr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              emp_no: mv.empNo,
+              round_start: mv.targetRoundStart,
+              round_no: Number(mv.targetRoundNo || 1),
+              hours: bal,
+              reason: '부서·프로젝트 이동 이관',
+              created_by: actorName,
+            })
+            .select()
+        );
+      }
+    }
+
+    await appendFieldLog(
+      supabase,
+      actorName,
+      `${moves.length}명 팀·프로젝트 구간 이동 (${carryOver ? '기존 조정시간 이관' : '새 차수로 시작'})`
     );
-    await appendFieldLog(supabase, actorName, `${moves.length}명 팀·프로젝트 구간 이동`);
     return { success: true, fallbackLocal: !res.ok, missingTable: res.missingTable };
   }
 
@@ -1756,6 +1946,8 @@ async function runFieldAttendanceAction(session, body) {
             key: 'default',
             ot_break_rule: p.otBreakRule || 'none',
             approval_mode: p.approvalMode || 'leader',
+            accrual_approval_mode: p.accrualApprovalMode || 'leader',
+            accrual_approval_start_date: p.accrualApprovalStartDate || '2026-12-21',
             warn_days: Number(p.warnDays || 20),
             hi_hours: Number(p.hiHours || 20),
             default_round_months: Number(p.defaultRoundMonths || 3),
