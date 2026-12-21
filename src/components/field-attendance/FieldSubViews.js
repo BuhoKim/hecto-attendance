@@ -24,6 +24,7 @@ import {
   normalizeTeamKey,
   resolveMoveModalDefaults,
   roundMonthsLabel,
+  roundPeriodBadge,
   roundStatsForMember,
   roundStatus,
   segAt,
@@ -232,21 +233,24 @@ function LeadOverviewCards({
             </div>
           </div>
           <div className="fa-summary-chips">
-            {visibleExp.map((x) => (
-              <button
-                key={x.m.id}
-                type="button"
-                className="fa-exp-chip"
-                onClick={() => onOpenRoundModal(x.m.id)}
-                title={`클릭해서 ${x.m.name} 차수 관리·예약`}
-              >
-                <b>{x.m.name}</b>
-                <span className="fa-badge red" style={{ fontSize: 10, padding: '1px 5px' }}>
-                  D-{x.left}
-                </span>
-                <span className="fa-num">{fh(x.st.bal)}h</span>
-              </button>
-            ))}
+            {visibleExp.map((x) => {
+              const rb = roundPeriodBadge(x.r, today, db.settings?.warnDays ?? 20);
+              return (
+                <button
+                  key={x.m.id}
+                  type="button"
+                  className="fa-exp-chip"
+                  onClick={() => onOpenRoundModal(x.m.id)}
+                  title={`클릭해서 ${x.m.name} 차수 관리·예약`}
+                >
+                  <b>{x.m.name}</b>
+                  <span className="fa-badge red" style={{ fontSize: 10, padding: '1px 5px' }}>
+                    {rb.label}
+                  </span>
+                  <span className="fa-num">{fh(x.st.bal)}h</span>
+                </button>
+              );
+            })}
             {expList.length > 3 && (
               <button type="button" className="fa-exp-chip" onClick={() => setExpandExp((v) => !v)}>
                 {expandExp ? '접기' : `+${expList.length - 3}명`}
@@ -354,32 +358,35 @@ export function LeadExpiryBanner({
             )}
           </div>
           <div className="fa-exp-chip-row">
-            {expList.map((x) => (
-              <button
-                key={x.m.id}
-                type="button"
-                className="fa-exp-chip"
-                onClick={() => onOpenRoundModal(x.m.id)}
-                title={`클릭해서 ${x.m.name} 차수 관리·예약`}
-              >
-                <b>{x.m.name}</b>
-                <span className="fa-badge red" style={{ fontSize: 10, padding: '1px 5px' }}>
-                  D-{x.left}
-                </span>
-                <span className="fa-num" style={{ color: x.st.bal >= (db.settings?.hiHours || 20) ? 'var(--amber)' : undefined }}>
-                  {fh(x.st.bal)}h
-                </span>
-                {x.nxt ? (
-                  <span className="fa-badge purple" style={{ fontSize: 10, padding: '1px 6px' }}>
-                    {x.nxt.no}차 예약 ({x.nxt.start.slice(5)}~)
+            {expList.map((x) => {
+              const rb = roundPeriodBadge(x.r, today, db.settings?.warnDays ?? 20);
+              return (
+                <button
+                  key={x.m.id}
+                  type="button"
+                  className="fa-exp-chip"
+                  onClick={() => onOpenRoundModal(x.m.id)}
+                  title={`클릭해서 ${x.m.name} 차수 관리·예약`}
+                >
+                  <b>{x.m.name}</b>
+                  <span className="fa-badge red" style={{ fontSize: 10, padding: '1px 5px' }}>
+                    {rb.label}
                   </span>
-                ) : (
-                  <span className="fa-badge wait" style={{ fontSize: 10, padding: '1px 6px' }}>
-                    미예약
+                  <span className="fa-num" style={{ color: x.st.bal >= (db.settings?.hiHours || 20) ? 'var(--amber)' : undefined }}>
+                    {fh(x.st.bal)}h
                   </span>
-                )}
-              </button>
-            ))}
+                  {x.nxt ? (
+                    <span className="fa-badge purple" style={{ fontSize: 10, padding: '1px 6px' }}>
+                      {x.nxt.no}차 예약 ({x.nxt.start.slice(5)}~)
+                    </span>
+                  ) : (
+                    <span className="fa-badge wait" style={{ fontSize: 10, padding: '1px 6px' }}>
+                      미예약
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>
@@ -442,21 +449,24 @@ export function LeadHighBalanceBanner({
             <span className="fa-small">(기준 {fh(hiHours)}h 초과 보유 · 근무조정 사용 일정 조율 권장)</span>
           </div>
           <div className="fa-exp-chip-row">
-            {hiList.map((x) => (
-              <button
-                key={x.m.id}
-                type="button"
-                className="fa-exp-chip"
-                onClick={() => onOpenRoundModal(x.m.id)}
-                title={`클릭해서 ${x.m.name} 차수·수동보정 확인`}
-              >
-                <b>{x.m.name}</b>
-                <span className="fa-badge amber" style={{ fontSize: 10, padding: '1px 6px' }}>
-                  {fh(x.st.bal)}h
-                </span>
-                <span className="fa-small fa-mute">D-{x.left}</span>
-              </button>
-            ))}
+            {hiList.map((x) => {
+              const rb = roundPeriodBadge(x.r, today, db.settings?.warnDays ?? 20);
+              return (
+                <button
+                  key={x.m.id}
+                  type="button"
+                  className="fa-exp-chip"
+                  onClick={() => onOpenRoundModal(x.m.id)}
+                  title={`클릭해서 ${x.m.name} 차수·수동보정 확인`}
+                >
+                  <b>{x.m.name}</b>
+                  <span className="fa-badge amber" style={{ fontSize: 10, padding: '1px 6px' }}>
+                    {fh(x.st.bal)}h
+                  </span>
+                  <span className="fa-small fa-mute">{rb.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>
@@ -772,6 +782,8 @@ export function MyAttendanceView({
 
   const hiHours = Number(db.settings?.hiHours ?? 20);
   const warnDays = db.settings?.warnDays ?? 20;
+  const rb = r ? roundPeriodBadge(r, today, warnDays) : null;
+  const ddayText = rb ? rb.label : '-';
   const balAccent = rs.bal < 0 ? 'var(--red)' : rs.bal > hiHours ? 'var(--amber)' : 'var(--blue)';
   const myExpiry = r && r.end >= today && left <= warnDays && rs.bal !== 0;
   const myHi = Boolean(r && rs.bal > hiHours);
@@ -789,7 +801,7 @@ export function MyAttendanceView({
       />
 
       <MobileFold mobile={isMob} title={alertTitle(leadExp, leadHi, myTeamNotices, false, [
-        mMissing > 0 && `퇴근 누락 ${mMissing}건`, myExpiry && `내 마감 D-${left}`, myHi && `내 잔여 ${fh(hiHours)}h 초과`,
+        mMissing > 0 && `퇴근 누락 ${mMissing}건`, myExpiry && `내 마감 ${ddayText}`, myHi && `내 잔여 ${fh(hiHours)}h 초과`,
       ], leadAccruals.length)}>
         {myHi && (
           isMob && !myHiOpen ? (
@@ -827,7 +839,7 @@ export function MyAttendanceView({
               <div className="fa-mob-main">
                 <AlertTriangle size={15} />
                 <span className="fa-mob-txt">
-                  <b>내 차수 마감 D-{left}</b> · 잔여 {fh(rs.bal)}h ({nxt ? `${nxt.no}차 예약됨` : '미예약'})
+                  <b>내 차수 마감 {ddayText}</b> · 잔여 {fh(rs.bal)}h ({nxt ? `${nxt.no}차 예약됨` : '미예약'})
                 </span>
               </div>
               <button type="button" className="fa-mob-btn" onClick={() => setMyExpOpen(true)}>
@@ -839,7 +851,7 @@ export function MyAttendanceView({
               <div className="fa-banner-left">
                 <AlertTriangle size={18} />
                 <span>
-                  <b>내 차수 마감 임박 (D-{left})</b> · {r.no}차({r.start}~{r.end}) 잔여 <b>{fh(rs.bal)}시간</b>은 최대 6개월 한도 규정상 소멸되므로 기간 내 사용하세요.{' '}
+                  <b>내 차수 마감 임박 ({ddayText})</b> · {r.no}차({r.start}~{r.end}) 잔여 <b>{fh(rs.bal)}시간</b>은 최대 6개월 한도 규정상 소멸되므로 기간 내 사용하세요.{' '}
                   {nxt ? `다음 ${nxt.no}차(${nxt.start}~${nxt.end})가 예약되어 있습니다(잔여 미이월).` : '다음 차수는 아직 예약되지 않았습니다.'}
                 </span>
               </div>
@@ -925,9 +937,9 @@ export function MyAttendanceView({
               <div className="fa-progress-track">
                 <div className="fa-progress-fill" style={{ width: `${pct}%` }} />
               </div>
-              <MobileFold mobile={isMob} title={`D-${left} · ${nxt ? '예약됨' : '미예약'}`}>
+              <MobileFold mobile={isMob} title={`${ddayText} · ${nxt ? '예약됨' : '미예약'}`}>
                 <div className="fa-kpi-sub">
-                  발생 +{fh(rs.ot)}h{rs.manual ? ` · 수동 ${rs.manual > 0 ? '+' : ''}${fh(rs.manual)}h` : ''} · 사용 -{fh(rs.used)}h{rs.pending ? ` · 대기 -${fh(rs.pending)}h` : ''} · <b>D-{left}</b>
+                  발생 +{fh(rs.ot)}h{rs.manual ? ` · 수동 ${rs.manual > 0 ? '+' : ''}${fh(rs.manual)}h` : ''} · 사용 -{fh(rs.used)}h{rs.pending ? ` · 대기 -${fh(rs.pending)}h` : ''} · <b>{ddayText}</b>
                 </div>
                 <div className="fa-kpi-sub">
                   {nxt ? (
@@ -1240,15 +1252,15 @@ export function MyAttendanceView({
                   .reverse()
                   .map((x) => {
                     const st = roundStatsForMember(db, actor, x, today);
-                    const sc = roundStatus(x, today);
+                    const rb = roundPeriodBadge(x, today);
                     return (
                       <tr key={`${x.no}_${x.start}`}>
                         <td className="m-head" data-label="차수">
                           <b>{x.no}차</b> <small className="fa-mute">{roundMonthsLabel(x)}</small>
                         </td>
                         <td data-label="상태">
-                          <span className={`fa-badge ${sc === 'active' ? 'green' : sc === 'reserved' ? 'purple' : 'gray'}`}>
-                            {sc === 'active' ? `진행중 D-${diffDays(today, x.end)}` : sc === 'reserved' ? '예약됨' : '종료'}
+                          <span className={`fa-badge ${rb.status === 'active' ? 'green' : rb.badgeClass}`}>
+                            {rb.status === 'active' ? `진행중 ${rb.label}` : rb.label}
                           </span>
                         </td>
                         <td className="fa-nw" data-label="정산 기간">
@@ -1354,12 +1366,12 @@ export function TeamAttendanceView({
   const renderRoundCell = (emp, rs) => {
     const r = curRound(db.rounds, emp.id, today);
     const nxt = nextRound(db.rounds, emp.id, today);
-    const left = r ? diffDays(today, r.end) : null;
+    const rb = r ? roundPeriodBadge(r, today, warnDays) : null;
     const badge = <span className={`fa-badge ${rs.bal > hiHours ? 'amber' : rs.bal < 0 ? 'red' : 'blue'}`}>{fh(rs.bal)}h</span>;
     const meta =
-      r && r.end >= today && left <= warnDays ? (
+      rb && rb.status === 'active' && rb.left <= warnDays ? (
         <div style={{ marginTop: 2, fontSize: 10, lineHeight: 1.2 }}>
-          <span style={{ color: 'var(--red)', fontWeight: 700 }}>D-{left}</span> ·{' '}
+          <span style={{ color: 'var(--red)', fontWeight: 700 }}>{rb.label}</span> ·{' '}
           {nxt ? <span style={{ color: 'var(--purple)', fontWeight: 700 }}>{nxt.no}차예약</span> : <span style={{ color: 'var(--amber)', fontWeight: 700 }}>미예약</span>}
         </div>
       ) : nxt ? (
@@ -2540,7 +2552,7 @@ export function OvertimeView({
                   if (!r) return null;
                   const nxt = nextRound(db.rounds, m.id, today);
                   const st = roundStatsForMember(db, m, r, today);
-                  const left = diffDays(today, r.end);
+                  const rb = roundPeriodBadge(r, today, db.settings?.warnDays ?? 20);
                   const seg = segAt(m, today);
                   const pj = seg ? projOf(seg.projectId) : null;
                   const pill = st.bal > settingHi ? 'amber' : st.bal < 0 ? 'red' : 'blue';
@@ -2565,8 +2577,8 @@ export function OvertimeView({
                       </td>
                       <td className="fa-nw" data-label="정산 기간">
                         {r.start} ~ {r.end}{' '}
-                        <span className={`fa-badge ${left <= (db.settings?.warnDays ?? 20) ? 'red' : 'gray'}`} style={{ marginLeft: 4 }}>
-                          D-{left}
+                        <span className={`fa-badge ${rb.badgeClass}`} style={{ marginLeft: 4 }}>
+                          {rb.label}
                         </span>
                       </td>
                       <td className="fa-nw" data-label="다음 차수">

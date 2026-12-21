@@ -205,6 +205,27 @@ export const roundStatus = (r, today) => {
   return 'active';
 };
 
+/**
+ * Format a settlement round's remaining-day badge without emitting negative D-day values.
+ */
+export function roundPeriodBadge(r, today, warnDays = 20) {
+  if (!r) return { status: 'ended', left: 0, label: '종료', badgeClass: 'gray' };
+  const status = roundStatus(r, today);
+  const left = diffDays(today, r.end);
+  if (status === 'ended' || left < 0) {
+    return { status: 'ended', left, label: '종료', badgeClass: 'gray' };
+  }
+  if (status === 'reserved') {
+    return { status: 'reserved', left, label: '예약됨', badgeClass: 'purple' };
+  }
+  return {
+    status: 'active',
+    left,
+    label: left === 0 ? 'D-Day' : `D-${left}`,
+    badgeClass: left <= warnDays ? 'red' : 'gray',
+  };
+}
+
 export const sortedRounds = (roundsByEmp, empId) =>
   (roundsByEmp?.[empId] || []).slice().sort((a, b) => String(a.start || '').localeCompare(String(b.start || '')));
 

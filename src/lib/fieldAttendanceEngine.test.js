@@ -19,6 +19,7 @@ import {
   normalizeTeamKey,
   parseAdjReason,
   resolveMoveModalDefaults,
+  roundPeriodBadge,
   roundStatsForMember,
   suggestShortfallSlotStarts,
   summarizeSelectedSlots,
@@ -447,4 +448,38 @@ test('resolveMoveModalDefaults preserves mover current team and project when ope
     resolveMoveModalDefaults({ movers: [m4Unassigned], defaultTeam: '사업관리 3팀', projects, teams: db.teams, today: '2026-12-21' }),
     { teamId: '사업관리 3팀', projectId: '' }
   );
+});
+
+test('roundPeriodBadge handles ended, D-Day, active, and reserved rounds without negative D-', () => {
+  const today = '2026-12-22';
+  assert.deepEqual(roundPeriodBadge({ start: '2026-02-10', end: '2026-07-26' }, today, 20), {
+    status: 'ended',
+    left: -149,
+    label: '종료',
+    badgeClass: 'gray',
+  });
+  assert.deepEqual(roundPeriodBadge({ start: '2026-09-22', end: '2026-12-22' }, today, 20), {
+    status: 'active',
+    left: 0,
+    label: 'D-Day',
+    badgeClass: 'red',
+  });
+  assert.deepEqual(roundPeriodBadge({ start: '2026-09-27', end: '2026-12-26' }, today, 20), {
+    status: 'active',
+    left: 4,
+    label: 'D-4',
+    badgeClass: 'red',
+  });
+  assert.deepEqual(roundPeriodBadge({ start: '2026-11-01', end: '2027-02-28' }, today, 20), {
+    status: 'active',
+    left: 68,
+    label: 'D-68',
+    badgeClass: 'gray',
+  });
+  assert.deepEqual(roundPeriodBadge({ start: '2027-01-01', end: '2027-04-30' }, today, 20), {
+    status: 'reserved',
+    left: 129,
+    label: '예약됨',
+    badgeClass: 'purple',
+  });
 });

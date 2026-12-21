@@ -21,6 +21,7 @@ import {
   parseTimeRangesToIntervals,
   resolveMoveModalDefaults,
   roundMonthsLabel,
+  roundPeriodBadge,
   roundStatsForMember,
   roundStatus,
   segAt,
@@ -1235,7 +1236,7 @@ export function RoundManageModal({
           <tbody>
             {list.slice().reverse().map((r) => {
               const st = roundStatsForMember(db, member, r, today);
-              const sc = roundStatus(r, today);
+              const rb = roundPeriodBadge(r, today);
               const val = edits[r.start] || { start: r.start, end: r.end };
               const maxEnd = addDays(addMonths(val.start, 6), -1);
               return (
@@ -1244,8 +1245,8 @@ export function RoundManageModal({
                     <b>{r.no}차</b> <small className="fa-mute">{roundMonthsLabel(r)}</small>
                   </td>
                   <td className="fa-nw" data-label="상태">
-                    <span className={`fa-badge ${sc === 'active' ? 'green' : sc === 'reserved' ? 'purple' : 'gray'}`}>
-                      {sc === 'active' ? `진행중 D-${diffDays(today, r.end)}` : sc === 'reserved' ? '예약됨' : '종료'}
+                    <span className={`fa-badge ${rb.status === 'active' ? 'green' : rb.badgeClass}`}>
+                      {rb.status === 'active' ? `진행중 ${rb.label}` : rb.label}
                     </span>
                   </td>
                   <td data-label="시작일">
@@ -1588,6 +1589,7 @@ export function BulkRoundModal({ db, candidates, preIds, today, onClose, onConfi
             {candidates.map((c) => {
               const ns = addDays(c.r.end, 1);
               const ne = addDays(addMonths(ns, months), -1);
+              const rb = roundPeriodBadge(c.r, today, db.settings?.warnDays ?? 20);
               return (
                 <tr key={c.m.id}>
                   <td data-label="선택">
@@ -1608,8 +1610,8 @@ export function BulkRoundModal({ db, candidates, preIds, today, onClose, onConfi
                   </td>
                   <td data-label="현재 차수">
                     {c.r.no}차{' '}
-                    <span className={`fa-badge ${c.left <= (db.settings?.warnDays ?? 20) ? 'red' : 'gray'}`} style={{ fontSize: 10 }}>
-                      D-{c.left}
+                    <span className={`fa-badge ${rb.badgeClass}`} style={{ fontSize: 10 }}>
+                      {rb.label}
                     </span>
                   </td>
                   <td className="fa-nw" data-label="종료일">
