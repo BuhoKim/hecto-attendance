@@ -1164,7 +1164,7 @@ export default function FieldAttendanceAdminPage() {
               </button>
             )}
 
-            <button type="button" className="fa-btn sm" onClick={() => fetchData(monthKey, { force: true })} disabled={loading}>
+            <button type="button" className="fa-btn sm fa-local-refresh" onClick={() => fetchData(monthKey, { force: true })} disabled={loading}>
               <RefreshCw size={14} />
               <span>새로고침</span>
             </button>
@@ -1343,157 +1343,159 @@ export default function FieldAttendanceAdminPage() {
         ) : null}
       </div>
 
-      {/* Modals */}
-      {modal?.type === 'day' && db && actor && (() => {
-        const member = (db.members || []).find((m) => m.id === modal.empId);
-        if (!member) return null;
-        return (
-          <DayDetailModal
+      {/* Keep dialogs outside the scrolling grid, including in mobile preview. */}
+      <div className={isMob ? 'fa-dialogs is-mobile' : 'fa-dialogs'}>
+        {modal?.type === 'day' && db && actor && (() => {
+          const member = (db.members || []).find((m) => m.id === modal.empId);
+          if (!member) return null;
+          return (
+            <DayDetailModal
+              db={db}
+              actor={actor}
+              member={member}
+              date={modal.date}
+              today={today}
+              onClose={() => setModal(null)}
+              onSaveOverride={handleSaveOverride}
+              onDeleteOverride={handleDeleteOverride}
+              onSubmitAppeal={handleSubmitAppeal}
+              onDecideAppeal={handleDecideAppeal}
+              onSubmitAdj={handleSubmitAdj}
+              onApproveAdj={handleApproveAdj}
+              onRejectAdj={handleRejectAdj}
+              onWithdrawAdj={handleWithdrawAdj}
+              onOpenCancelAdj={(adjId) => setModal({ type: 'cancelAdj', adjId })}
+              onApproveCancelAdj={handleApproveCancelAdj}
+              onKeepCancelAdj={handleKeepCancelAdj}
+              onSaveMemo={handleSaveMemo}
+            />
+          );
+        })()}
+
+        {modal?.type === 'cancelAdj' && db && (() => {
+          const adj = (db.adjRequests || []).find((a) => a.id === modal.adjId);
+          if (!adj) return null;
+          const member = (db.members || []).find((m) => m.id === adj.empId);
+          return (
+            <CancelAdjModal
+              db={db}
+              adj={adj}
+              member={member}
+              today={today}
+              onClose={() => setModal(null)}
+              onConfirmCancel={handleConfirmCancelAdj}
+            />
+          );
+        })()}
+
+        {modal?.type === 'period' && isLead && db && actor && (
+          <PeriodScheduleModal
             db={db}
             actor={actor}
-            member={member}
-            date={modal.date}
+            activeTeamId={activeTeamId}
             today={today}
             onClose={() => setModal(null)}
-            onSaveOverride={handleSaveOverride}
-            onDeleteOverride={handleDeleteOverride}
-            onSubmitAppeal={handleSubmitAppeal}
-            onDecideAppeal={handleDecideAppeal}
-            onSubmitAdj={handleSubmitAdj}
-            onApproveAdj={handleApproveAdj}
-            onRejectAdj={handleRejectAdj}
-            onWithdrawAdj={handleWithdrawAdj}
-            onOpenCancelAdj={(adjId) => setModal({ type: 'cancelAdj', adjId })}
-            onApproveCancelAdj={handleApproveCancelAdj}
-            onKeepCancelAdj={handleKeepCancelAdj}
-            onSaveMemo={handleSaveMemo}
+            onSave={handleSavePeriod}
           />
-        );
-      })()}
+        )}
 
-      {modal?.type === 'cancelAdj' && db && (() => {
-        const adj = (db.adjRequests || []).find((a) => a.id === modal.adjId);
-        if (!adj) return null;
-        const member = (db.members || []).find((m) => m.id === adj.empId);
-        return (
-          <CancelAdjModal
+        {modal?.type === 'round' && db && (() => {
+          const member = (db.members || []).find((m) => m.id === modal.empId);
+          if (!member) return null;
+          return (
+            <RoundManageModal
+              db={db}
+              member={member}
+              today={today}
+              onClose={() => setModal(null)}
+              onSaveRound={handleSaveRound}
+              onDeleteRound={handleDeleteRound}
+              onReserveRound={(m, no, s, e) => handleSaveRound(m, no, s, e, false, null)}
+              onStartImmediate={handleStartImmediateRound}
+              onSaveManualAdj={handleSaveManualAdj}
+              onDeleteManualAdj={handleDeleteManualAdj}
+              notify={notify}
+            />
+          );
+        })()}
+
+        {modal?.type === 'bulkRound' && db && (
+          <BulkRoundModal
             db={db}
-            adj={adj}
-            member={member}
+            candidates={modal.candidates}
+            preIds={modal.preIds}
             today={today}
             onClose={() => setModal(null)}
-            onConfirmCancel={handleConfirmCancelAdj}
+            onConfirm={handleBulkReserve}
           />
-        );
-      })()}
+        )}
 
-      {modal?.type === 'period' && isLead && db && actor && (
-        <PeriodScheduleModal
-          db={db}
-          actor={actor}
-          activeTeamId={activeTeamId}
-          today={today}
-          onClose={() => setModal(null)}
-          onSave={handleSavePeriod}
-        />
-      )}
-
-      {modal?.type === 'round' && db && (() => {
-        const member = (db.members || []).find((m) => m.id === modal.empId);
-        if (!member) return null;
-        return (
-          <RoundManageModal
+        {modal?.type === 'newYearReset' && db && (
+          <NewYearResetModal
             db={db}
-            member={member}
+            members={modal.members}
             today={today}
             onClose={() => setModal(null)}
-            onSaveRound={handleSaveRound}
-            onDeleteRound={handleDeleteRound}
-            onReserveRound={(m, no, s, e) => handleSaveRound(m, no, s, e, false, null)}
-            onStartImmediate={handleStartImmediateRound}
-            onSaveManualAdj={handleSaveManualAdj}
-            onDeleteManualAdj={handleDeleteManualAdj}
+            onConfirm={handleBulkNewYearReset}
+          />
+        )}
+
+        {modal?.type === 'move' && db && (
+          <MoveMemberModal
+            db={db}
+            movers={(modal.ids || []).map((id) => (db.members || []).find((m) => m.id === id)).filter(Boolean)}
+            defaultTeam={modal.defaultTeam}
+            today={today}
+            onClose={() => setModal(null)}
+            onConfirm={handleMoveMembers}
+          />
+        )}
+
+        {modal?.type === 'noticeForm' && db && (
+          <NoticeFormModal
+            db={db}
+            notice={modal.notice}
+            defaultTeamId={modal.defaultTeamId}
+            onClose={() => setModal(null)}
+            onSave={handleSaveNotice}
+            onDelete={handleDeleteNotice}
             notify={notify}
           />
-        );
-      })()}
+        )}
 
-      {modal?.type === 'bulkRound' && db && (
-        <BulkRoundModal
-          db={db}
-          candidates={modal.candidates}
-          preIds={modal.preIds}
-          today={today}
-          onClose={() => setModal(null)}
-          onConfirm={handleBulkReserve}
-        />
-      )}
+        {modal?.type === 'noticeDetail' && modal.notice && (
+          <NoticeDetailModal
+            notice={modal.notice}
+            isLead={isLead}
+            onClose={() => setModal(null)}
+            onTogglePin={handleTogglePinNotice}
+            onEdit={(n) => setModal({ type: 'noticeForm', notice: n, defaultTeamId: n.teamId })}
+            onDelete={handleDeleteNotice}
+          />
+        )}
 
-      {modal?.type === 'newYearReset' && db && (
-        <NewYearResetModal
-          db={db}
-          members={modal.members}
-          today={today}
-          onClose={() => setModal(null)}
-          onConfirm={handleBulkNewYearReset}
-        />
-      )}
+        {modal?.type === 'teamDay' && db && (
+          <TeamDayModal
+            db={db}
+            teamId={activeTeamId}
+            initDate={modal.initDate || today}
+            isLead={isLead}
+            onClose={() => setModal(null)}
+            onSave={handleSaveTeamDay}
+          />
+        )}
 
-      {modal?.type === 'move' && db && (
-        <MoveMemberModal
-          db={db}
-          movers={(modal.ids || []).map((id) => (db.members || []).find((m) => m.id === id)).filter(Boolean)}
-          defaultTeam={modal.defaultTeam}
-          today={today}
-          onClose={() => setModal(null)}
-          onConfirm={handleMoveMembers}
-        />
-      )}
+        {modal?.type === 'sql' && db && (
+          <MigrationSqlModal
+            missingTables={db.missingFieldTables || []}
+            sqlText={db.migrationSql || ''}
+            onClose={() => setModal(null)}
+            notify={notify}
+          />
+        )}
+      </div>
 
-      {modal?.type === 'noticeForm' && db && (
-        <NoticeFormModal
-          db={db}
-          notice={modal.notice}
-          defaultTeamId={modal.defaultTeamId}
-          onClose={() => setModal(null)}
-          onSave={handleSaveNotice}
-          onDelete={handleDeleteNotice}
-          notify={notify}
-        />
-      )}
-
-      {modal?.type === 'noticeDetail' && modal.notice && (
-        <NoticeDetailModal
-          notice={modal.notice}
-          isLead={isLead}
-          onClose={() => setModal(null)}
-          onTogglePin={handleTogglePinNotice}
-          onEdit={(n) => setModal({ type: 'noticeForm', notice: n, defaultTeamId: n.teamId })}
-          onDelete={handleDeleteNotice}
-        />
-      )}
-
-      {modal?.type === 'teamDay' && db && (
-        <TeamDayModal
-          db={db}
-          teamId={activeTeamId}
-          initDate={modal.initDate || today}
-          isLead={isLead}
-          onClose={() => setModal(null)}
-          onSave={handleSaveTeamDay}
-        />
-      )}
-
-      {modal?.type === 'sql' && db && (
-        <MigrationSqlModal
-          missingTables={db.missingFieldTables || []}
-          sqlText={db.migrationSql || ''}
-          onClose={() => setModal(null)}
-          notify={notify}
-        />
-      )}
-
-      {hoverTip.visible && (
+      {!isMob && hoverTip.visible && (
         <div className="fa-hover-tip" style={{ left: hoverTip.x, top: hoverTip.y }}>
           {hoverTip.text}
         </div>

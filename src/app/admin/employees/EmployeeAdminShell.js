@@ -208,7 +208,7 @@ export default function EmployeeAdminShell({ title, subtitle, children, activeHr
       </div>
 
       <main className="main-content">
-        <div className="top-bar">
+        <div className="top-bar has-mobile-actions">
           <div>
             <h1 style={{ fontSize: 20, fontWeight: 800, color: 'var(--text-1)' }}>{title}</h1>
             <p style={{ fontSize: 13, color: 'var(--text-2)', fontWeight: 500, marginTop: 2 }}>{subtitle}</p>

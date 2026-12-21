@@ -271,7 +271,7 @@ export default function DashboardShell({
 
       <main className="main-content">
         {activeTab !== 'DASHBOARD' ? (
-        <div className="top-bar">
+        <div className="top-bar has-mobile-actions">
           <div>
             <h1 style={{ fontSize: '20px', fontWeight: '800', color: 'var(--text-1)' }}>
               {pageTitles[activeTab] || '근태 관리'}

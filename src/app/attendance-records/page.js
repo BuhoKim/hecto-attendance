@@ -390,7 +390,7 @@ export default function AttendanceRecordsPage() {
       </div>
 
       <main className="main-content">
-        <div className="top-bar">
+        <div className="top-bar has-mobile-actions">
           <div>
             <h1 style={{ fontSize: 20, fontWeight: 800, color: 'var(--text-1)' }}>{COPY.title}</h1>
             <p style={{ fontSize: 13, color: 'var(--text-2)', fontWeight: 500, marginTop: 2 }}>{COPY.subtitle}</p>
@@ -407,7 +407,7 @@ export default function AttendanceRecordsPage() {
         </div>
 
         <div className="card" style={{ padding: 18, marginBottom: 18 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(240px, 1.2fr) repeat(2, minmax(140px, 0.7fr)) auto', gap: 12, alignItems: 'end' }}>
+          <div className="mobile-form-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(240px, 1.2fr) repeat(2, minmax(140px, 0.7fr)) auto', gap: 12, alignItems: 'end' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <label style={{ fontSize: 12, color: 'var(--text-2)', fontWeight: 700 }}>{COPY.employeeLabel}</label>
               <div style={{ position: 'relative' }}>
@@ -435,7 +435,7 @@ export default function AttendanceRecordsPage() {
             </button>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: 12, marginTop: 14, alignItems: 'end' }}>
+          <div className="mobile-form-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: 12, marginTop: 14, alignItems: 'end' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <label style={{ fontSize: 12, color: 'var(--text-2)', fontWeight: 700 }}>{COPY.employeeLabel}</label>
               <select
@@ -480,7 +480,7 @@ export default function AttendanceRecordsPage() {
             </div>
           </div>
 
-          <div className="table-wrapper">
+          <div className="table-wrapper log-records">
             {loadingLogs ? (
               <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-2)' }}>{COPY.loading}</div>
             ) : !selectedEmpNo ? (
@@ -506,12 +506,13 @@ export default function AttendanceRecordsPage() {
 
                     return (
                       <tr key={log.id} style={log.isAdjusted ? { background: 'rgba(251, 191, 36, 0.08)' } : undefined}>
-                        <td>
+                        <td data-label={COPY.logTable.time}>
                           <div style={{ fontWeight: 800 }}>{log.logTime}</div>
                           <div style={{ fontSize: 12, color: 'var(--text-2)', marginTop: 4 }}>{log.rawWorkDate}</div>
                         </td>
-                        <td style={{ minWidth: 140 }}>
+                        <td data-label={COPY.logTable.workDate} style={{ minWidth: 140 }}>
                           <input
+                            aria-label={COPY.logTable.workDate}
                             className="form-input"
                             type="date"
                             value={draft.workDate || ''}
@@ -524,8 +525,9 @@ export default function AttendanceRecordsPage() {
                             </div>
                           ) : null}
                         </td>
-                        <td style={{ minWidth: 140 }}>
+                        <td data-label={COPY.logTable.role} style={{ minWidth: 140 }}>
                           <select
+                            aria-label={COPY.logTable.role}
                             className="form-input"
                             value={draft.adjustedRole || ''}
                             onChange={(e) => updateDraft(log.id, { adjustedRole: e.target.value })}
@@ -536,18 +538,19 @@ export default function AttendanceRecordsPage() {
                             <option value={COPY.roleIgnore}>{COPY.roleIgnore}</option>
                           </select>
                         </td>
-                        <td>
+                        <td data-label={COPY.logTable.source}>
                           <span className="badge gray">{getSourceLabel(log.source)}</span>
                         </td>
-                        <td style={{ minWidth: 220 }}>
+                        <td data-label={COPY.logTable.note} style={{ minWidth: 220 }}>
                           <input
+                            aria-label={COPY.logTable.note}
                             className="form-input"
                             value={draft.note || ''}
                             onChange={(e) => updateDraft(log.id, { note: e.target.value })}
                             placeholder={COPY.notePlaceholder}
                           />
                         </td>
-                        <td style={{ minWidth: 170 }}>
+                        <td data-label={COPY.logTable.action} style={{ minWidth: 170 }}>
                           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                             <button
                               type="button"

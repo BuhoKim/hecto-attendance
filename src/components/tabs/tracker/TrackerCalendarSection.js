@@ -43,12 +43,15 @@ export default function TrackerCalendarSection({
 
   return (
     <div className="tracker-calendar-section">
+      <div className="tracker-mobile-key">
+        <span>출근</span><span>퇴근</span><span>● 일정 변경</span><span>● 공휴일</span>
+      </div>
       <div className="tracker-calendar-shell" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div
           className="tracker-calendar-head"
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(7, 1fr)',
+            gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
             background: 'var(--bg-overlay-md)',
             borderBottom: '1px solid var(--border)',
             textAlign: 'center',
@@ -71,7 +74,7 @@ export default function TrackerCalendarSection({
           className="tracker-calendar-grid"
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(7, 1fr)',
+            gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
             gridAutoRows: 'minmax(72px, auto)',
             background: 'var(--bg-card)',
           }}
@@ -118,6 +121,9 @@ export default function TrackerCalendarSection({
                 key={cell.dateStr}
                 className="tracker-day-cell"
                 role="button"
+                aria-pressed={cell.dateStr === activeDate}
+                aria-label={[cell.dateStr, holidayName, scheduleText, dayLeave?.leaveName,
+                  hasClockIn && `출근 ${stat.in}`, hasClockOut && `퇴근 ${hasClockOut}`].filter(Boolean).join(', ')}
                 tabIndex={0}
                 onClick={() => onDateSelect?.(cell.dateStr)}
                 onKeyDown={(e) => {
@@ -192,6 +198,7 @@ export default function TrackerCalendarSection({
                 <div className="tracker-day-cell__body" style={{ display: 'flex', flexDirection: 'column', gap: '2px', marginTop: '1px' }}>
                   {dayLeave && (() => {
                     const leaveMeta = getLeaveMeta(dayLeave, stat);
+                    const shortLabel = leaveMeta.label.replace('오전반차', '오전').replace('오후반차', '오후');
                     return (
                       <span
                         className={`tracker-day-cell__leave ${getLeaveVariantClass(leaveMeta)}`.trim()}
@@ -209,7 +216,8 @@ export default function TrackerCalendarSection({
                         }}
                         title={dayLeave.leaveName}
                       >
-                        {leaveMeta.label}
+                        <span className="tracker-full-leave">{leaveMeta.label}</span>
+                        <span className="tracker-short-leave">{shortLabel.length > 3 ? '휴가' : shortLabel}</span>
                       </span>
                     );
                   })()}

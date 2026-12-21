@@ -1246,7 +1246,7 @@ function TrackerTab({
               </div>
             ) : null}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1.1fr 1fr', gap: 14 }}>
+            <div className="mobile-form-grid" style={{ display: 'grid', gridTemplateColumns: '1.1fr 1fr', gap: 14 }}>
               <div className="card tracker-date-modal__section" style={{ padding: 14, gap: 12, opacity: 1 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                   <div>
@@ -1304,7 +1304,7 @@ function TrackerTab({
                 {selectedModalSummary.stat ? (
                   <div style={{ display: 'grid', gap: 8 }}>
                     <div style={{ fontSize: 12, color: 'var(--text-2)', fontWeight: 700 }}>현재 상태</div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <div className="mobile-form-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                       <div style={{ padding: '10px 12px', borderRadius: 14, border: '1px solid var(--border)', background: 'var(--bg-card)' }}>
                         <div style={{ fontSize: 11, color: 'var(--text-3)', fontWeight: 700 }}>출근</div>
                         <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--green)' }}>{selectedModalSummary.stat.in || '-'}</div>

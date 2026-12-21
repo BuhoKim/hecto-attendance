@@ -52,6 +52,56 @@ function shortLeaveLabel(lv, compact = false) {
   return label;
 }
 
+function CompactDayChips({ day }) {
+  const chips = [];
+  const used = day.approvedAdj - day.cancelPendingAdj;
+  if (day.missingOut && !day.appeal) chips.push(['red', '누락']);
+  else if (day.appeal?.status === 'pending') chips.push(['wait', '소명']);
+  else if (day.shortfall > 0) chips.push(['red', '부족']);
+  if (day.cancelPendingAdj > 0) chips.push(['wait', '취소중']);
+  if (day.pendingAdj > 0) chips.push(['wait', '대기']);
+  if (day.ot > 0) chips.push(['amber', `+${Number(fh(day.ot))}h`]);
+  if (used > 0) chips.push(['blue', `-${Number(fh(used))}h`]);
+  day.leaves.forEach((leave) => {
+    const label = shortLeaveLabel(leave, true).replace('AM반차', '오전').replace('PM반차', '오후');
+    chips.push(['cyan', label.length > 3 ? '휴가' : label]);
+  });
+  if (day.sch?.badge) chips.push(['purple', '변경']);
+  return (
+    <div className="fa-day-chips">
+      {chips.slice(0, chips.length > 2 ? 1 : 2).map(([tone, text], i) => (
+        <span key={i} className={`fa-badge ${tone}`}>{text}</span>
+      ))}
+      {chips.length > 2 && <span className="fa-badge gray">외 {chips.length - 1}건</span>}
+    </div>
+  );
+}
+
+function MobileFold({ mobile, title, children }) {
+  if (!mobile) return children;
+  if (!title) return null;
+  return (
+    <details className="fa-fold">
+      <summary>{title}</summary>
+      <div className="fa-fold-body">{children}</div>
+    </details>
+  );
+}
+
+function teamNotices(notices, teamId) {
+  return (notices || []).filter((n) => !teamId || teamId === 'all' || n.teamId === 'all'
+    || normalizeTeamKey(n.teamId) === normalizeTeamKey(teamId));
+}
+
+function alertTitle(expiring, high, notices = [], canPost = false, extra = []) {
+  return [
+    ...extra,
+    expiring.length > 0 && `마감 임박 ${expiring.length}명`,
+    high.length > 0 && `잔여 초과 ${high.length}명`,
+    notices.length ? `공지 ${notices.length}건` : canPost && '공지 등록',
+  ].filter(Boolean).join(' · ');
+}
+
 export function LeadExpiryBanner({
   db,
   expList,
@@ -241,9 +291,7 @@ export function NoticeBoard({
   onOpenNoticeForm,
   onViewNotice,
 }) {
-  const list = (notices || [])
-    .filter((n) => !targetTeamId || targetTeamId === 'all' || n.teamId === 'all' || normalizeTeamKey(n.teamId) === normalizeTeamKey(targetTeamId))
-    .slice()
+  const list = teamNotices(notices, targetTeamId)
     .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || String(b.createdAt).localeCompare(String(a.createdAt)));
 
   if (!list.length && !isLead) return null;
@@ -444,134 +492,139 @@ export function MyAttendanceView({
   const hiHours = Number(db.settings?.hiHours ?? 20);
   const warnDays = db.settings?.warnDays ?? 20;
   const balAccent = rs.bal < 0 ? 'var(--red)' : rs.bal > hiHours ? 'var(--amber)' : 'var(--blue)';
+  const myExpiry = r && r.end >= today && left <= warnDays && rs.bal !== 0;
   const myHi = Boolean(r && rs.bal > hiHours);
 
   return (
     <>
-      {myHi && (
-        isMob && !myHiOpen ? (
-          <div className="fa-mob-bar amber">
-            <div className="fa-mob-main">
-              <Clock size={15} />
-              <span className="fa-mob-txt">
-                <b>내 조정 {fh(rs.bal)}h</b> ({fh(hiHours)}h 초과 · 사용 권장)
-              </span>
-            </div>
-            <button type="button" className="fa-mob-btn" onClick={() => setMyHiOpen(true)}>
-              상세 ▾
-            </button>
-          </div>
-        ) : (
-          <div className="fa-amber-banner">
-            <div className="fa-banner-left">
-              <Clock size={18} />
-              <span>
-                <b>내 조정 시간 {fh(hiHours)}시간 초과 ({fh(rs.bal)}시간)</b> · 현재 잔여 조정 시간이 {fh(hiHours)}시간을 넘었습니다. 팀장님과 조율해 근무조정 사용 일정을 잡아주세요.
-              </span>
-            </div>
-            {isMob && (
-              <button type="button" className="fa-mob-btn" onClick={() => setMyHiOpen(false)}>
-                접기 ▴
+      <MobileFold mobile={isMob} title={alertTitle(leadExp, leadHi, teamNotices(db.notices, myTeamId), isLead, [
+        mMissing > 0 && `퇴근 누락 ${mMissing}건`, myExpiry && `내 마감 D-${left}`, myHi && `내 잔여 ${fh(hiHours)}h 초과`,
+      ])}>
+        {myHi && (
+          isMob && !myHiOpen ? (
+            <div className="fa-mob-bar amber">
+              <div className="fa-mob-main">
+                <Clock size={15} />
+                <span className="fa-mob-txt">
+                  <b>내 조정 {fh(rs.bal)}h</b> ({fh(hiHours)}h 초과 · 사용 권장)
+                </span>
+              </div>
+              <button type="button" className="fa-mob-btn" onClick={() => setMyHiOpen(true)}>
+                상세 ▾
               </button>
-            )}
-          </div>
-        )
-      )}
-
-      {r && r.end >= today && left <= warnDays && rs.bal !== 0 && (
-        isMob && !myExpOpen ? (
-          <div className="fa-mob-bar amber">
-            <div className="fa-mob-main">
-              <AlertTriangle size={15} />
-              <span className="fa-mob-txt">
-                <b>내 차수 마감 D-{left}</b> · 잔여 {fh(rs.bal)}h ({nxt ? `${nxt.no}차 예약됨` : '미예약'})
-              </span>
             </div>
-            <button type="button" className="fa-mob-btn" onClick={() => setMyExpOpen(true)}>
-              상세 ▾
-            </button>
-          </div>
-        ) : (
-          <div className="fa-amber-banner">
-            <div className="fa-banner-left">
+          ) : (
+            <div className="fa-amber-banner">
+              <div className="fa-banner-left">
+                <Clock size={18} />
+                <span>
+                  <b>내 조정 시간 {fh(hiHours)}시간 초과 ({fh(rs.bal)}시간)</b> · 현재 잔여 조정 시간이 {fh(hiHours)}시간을 넘었습니다. 팀장님과 조율해 근무조정 사용 일정을 잡아주세요.
+                </span>
+              </div>
+              {isMob && (
+                <button type="button" className="fa-mob-btn" onClick={() => setMyHiOpen(false)}>
+                  접기 ▴
+                </button>
+              )}
+            </div>
+          )
+        )}
+
+        {myExpiry && (
+          isMob && !myExpOpen ? (
+            <div className="fa-mob-bar amber">
+              <div className="fa-mob-main">
+                <AlertTriangle size={15} />
+                <span className="fa-mob-txt">
+                  <b>내 차수 마감 D-{left}</b> · 잔여 {fh(rs.bal)}h ({nxt ? `${nxt.no}차 예약됨` : '미예약'})
+                </span>
+              </div>
+              <button type="button" className="fa-mob-btn" onClick={() => setMyExpOpen(true)}>
+                상세 ▾
+              </button>
+            </div>
+          ) : (
+            <div className="fa-amber-banner">
+              <div className="fa-banner-left">
+                <AlertTriangle size={18} />
+                <span>
+                  <b>내 차수 마감 임박 (D-{left})</b> · {r.no}차({r.start}~{r.end}) 잔여 <b>{fh(rs.bal)}시간</b>은 최대 6개월 한도 규정상 소멸되므로 기간 내 사용하세요.{' '}
+                  {nxt ? `다음 ${nxt.no}차(${nxt.start}~${nxt.end})가 예약되어 있습니다(잔여 미이월).` : '다음 차수는 아직 예약되지 않았습니다.'}
+                </span>
+              </div>
+              {isMob && (
+                <button type="button" className="fa-mob-btn" onClick={() => setMyExpOpen(false)}>
+                  접기 ▴
+                </button>
+              )}
+            </div>
+          )
+        )}
+
+        {isLead && (
+          <LeadExpiryBanner
+            db={db}
+            expList={leadExp}
+            mode="my"
+            isMob={isMob}
+            onOpenRoundModal={onOpenRoundModal}
+            onOpenBulkRound={onOpenBulkRound}
+            onSwitchTab={onSwitchTab}
+          />
+        )}
+
+        {isLead && (
+          <LeadHighBalanceBanner
+            db={db}
+            hiList={leadHi}
+            mode="my"
+            isMob={isMob}
+            onOpenRoundModal={onOpenRoundModal}
+            onSwitchTab={onSwitchTab}
+          />
+        )}
+
+        {mMissing > 0 && (
+          isMob ? (
+            <div className="fa-mob-bar red">
+              <div className="fa-mob-main">
+                <AlertTriangle size={15} />
+                <span className="fa-mob-txt">
+                  <b>캡스 퇴근 누락 {mMissing}건</b> · 소명 제출 필요
+                </span>
+              </div>
+              <button type="button" className="fa-mob-btn" onClick={() => onOpenDay(actor.id, firstMissingDate)}>
+                소명하기 ›
+              </button>
+            </div>
+          ) : (
+            <div className="fa-error-banner">
               <AlertTriangle size={18} />
               <span>
-                <b>내 차수 마감 임박 (D-{left})</b> · {r.no}차({r.start}~{r.end}) 잔여 <b>{fh(rs.bal)}시간</b>은 최대 6개월 한도 규정상 소멸되므로 기간 내 사용하세요.{' '}
-                {nxt ? `다음 ${nxt.no}차(${nxt.start}~${nxt.end})가 예약되어 있습니다(잔여 미이월).` : '다음 차수는 아직 예약되지 않았습니다.'}
+                <b>캡스 퇴근 누락 {mMissing}건</b> · 달력에서 해당 날짜를 클릭해 소명(사유·증빙)을 제출해 주세요.
               </span>
             </div>
-            {isMob && (
-              <button type="button" className="fa-mob-btn" onClick={() => setMyExpOpen(false)}>
-                접기 ▴
-              </button>
-            )}
-          </div>
-        )
-      )}
+          )
+        )}
 
-      {isLead && (
-        <LeadExpiryBanner
-          db={db}
-          expList={leadExp}
-          mode="my"
+        <NoticeBoard
+          notices={db.notices}
+          targetTeamId={myTeamId}
+          isLead={isLead}
           isMob={isMob}
-          onOpenRoundModal={onOpenRoundModal}
-          onOpenBulkRound={onOpenBulkRound}
-          onSwitchTab={onSwitchTab}
+          noticeAll={noticeAll}
+          mobNoticeOpen={mobNoticeOpen}
+          onToggleNoticeAll={onToggleNoticeAll}
+          onToggleMobNotice={onToggleMobNotice}
+          onOpenNoticeForm={onOpenNoticeForm}
+          onViewNotice={onViewNotice}
         />
-      )}
-
-      {isLead && (
-        <LeadHighBalanceBanner
-          db={db}
-          hiList={leadHi}
-          mode="my"
-          isMob={isMob}
-          onOpenRoundModal={onOpenRoundModal}
-          onSwitchTab={onSwitchTab}
-        />
-      )}
-
-      {mMissing > 0 && (
-        isMob ? (
-          <div className="fa-mob-bar red">
-            <div className="fa-mob-main">
-              <AlertTriangle size={15} />
-              <span className="fa-mob-txt">
-                <b>캡스 퇴근 누락 {mMissing}건</b> · 소명 제출 필요
-              </span>
-            </div>
-            <button type="button" className="fa-mob-btn" onClick={() => onOpenDay(actor.id, firstMissingDate)}>
-              소명하기 ›
-            </button>
-          </div>
-        ) : (
-          <div className="fa-error-banner">
-            <AlertTriangle size={18} />
-            <span>
-              <b>캡스 퇴근 누락 {mMissing}건</b> · 달력에서 해당 날짜를 클릭해 소명(사유·증빙)을 제출해 주세요.
-            </span>
-          </div>
-        )
-      )}
-
-      <NoticeBoard
-        notices={db.notices}
-        targetTeamId={myTeamId}
-        isLead={isLead}
-        isMob={isMob}
-        noticeAll={noticeAll}
-        mobNoticeOpen={mobNoticeOpen}
-        onToggleNoticeAll={onToggleNoticeAll}
-        onToggleMobNotice={onToggleMobNotice}
-        onOpenNoticeForm={onOpenNoticeForm}
-        onViewNotice={onViewNotice}
-      />
+      </MobileFold>
 
       <section className="fa-kpi-grid">
         <div className={`fa-kpi-card ${rs.bal > hiHours ? 'warn-hi' : ''}`} style={{ '--kpi-accent': balAccent }}>
           <div className="fa-kpi-head">
-            <span className="fa-kpi-label">조정 가능 잔여 ({r ? `${r.no}차` : '-'})</span>
+            <span className="fa-kpi-label">{isMob ? '잔여' : '조정 가능 잔여'} ({r ? `${r.no}차` : '-'})</span>
             <div className={`fa-kpi-icon ${rs.bal < 0 ? 'red' : rs.bal > hiHours ? 'amber' : 'blue'}`}>
               <Clock size={16} />
             </div>
@@ -585,28 +638,30 @@ export function MyAttendanceView({
               <div className="fa-progress-track">
                 <div className="fa-progress-fill" style={{ width: `${pct}%` }} />
               </div>
-              <div className="fa-kpi-sub">
-                발생 +{fh(rs.ot)}h{rs.manual ? ` · 수동 ${rs.manual > 0 ? '+' : ''}${fh(rs.manual)}h` : ''} · 사용 -{fh(rs.used)}h{rs.pending ? ` · 대기 -${fh(rs.pending)}h` : ''} · <b>D-{left}</b>
-              </div>
-              <div className="fa-kpi-sub">
-                {nxt ? (
-                  <>
-                    <span className="fa-badge purple" style={{ fontSize: 10, padding: '1px 6px' }}>
-                      예약 {nxt.no}차
-                    </span>{' '}
-                    {nxt.start} ~ {nxt.end}
-                  </>
-                ) : (
-                  <span className="fa-mute">다음 차수 미예약</span>
-                )}
-              </div>
+              <MobileFold mobile={isMob} title={`D-${left} · ${nxt ? '예약됨' : '미예약'}`}>
+                <div className="fa-kpi-sub">
+                  발생 +{fh(rs.ot)}h{rs.manual ? ` · 수동 ${rs.manual > 0 ? '+' : ''}${fh(rs.manual)}h` : ''} · 사용 -{fh(rs.used)}h{rs.pending ? ` · 대기 -${fh(rs.pending)}h` : ''} · <b>D-{left}</b>
+                </div>
+                <div className="fa-kpi-sub">
+                  {nxt ? (
+                    <>
+                      <span className="fa-badge purple" style={{ fontSize: 10, padding: '1px 6px' }}>
+                        예약 {nxt.no}차
+                      </span>{' '}
+                      {nxt.start} ~ {nxt.end}
+                    </>
+                  ) : (
+                    <span className="fa-mute">다음 차수 미예약</span>
+                  )}
+                </div>
+              </MobileFold>
             </>
           )}
         </div>
 
         <div className="fa-kpi-card" style={{ '--kpi-accent': 'var(--amber)' }}>
           <div className="fa-kpi-head">
-            <span className="fa-kpi-label">이번 달 조정 발생 (캡스 자동)</span>
+            <span className="fa-kpi-label">{isMob ? '이번 달 발생' : '이번 달 조정 발생 (캡스 자동)'}</span>
             <div className="fa-kpi-icon amber">
               <Clock size={16} />
             </div>
@@ -615,12 +670,12 @@ export function MyAttendanceView({
             +{fh(mOt)}
             <small>시간</small>
           </div>
-          <div className="fa-kpi-sub">적용 퇴근시각 +30분 이상 시 0.5h 단위</div>
+          <div className="fa-kpi-sub">{isMob ? '30분 단위 자동 적립' : '적용 퇴근시각 +30분 이상 시 0.5h 단위'}</div>
         </div>
 
         <div className="fa-kpi-card" style={{ '--kpi-accent': 'var(--green)' }}>
           <div className="fa-kpi-head">
-            <span className="fa-kpi-label">이번 달 사용 · 그룹웨어 휴가</span>
+            <span className="fa-kpi-label">{isMob ? '이번 달 사용 · 휴가' : '이번 달 사용 · 그룹웨어 휴가'}</span>
             <div className="fa-kpi-icon green">
               <Calendar size={16} />
             </div>
@@ -632,12 +687,12 @@ export function MyAttendanceView({
               / {(mLeave / 8).toFixed(2).replace(/\.?0+$/, '')}일
             </span>
           </div>
-          <div className="fa-kpi-sub">조정 수기신청 · 휴가는 그룹웨어 자동 연동</div>
+          <div className="fa-kpi-sub">{isMob ? '휴가 자동 연동' : '조정 수기신청 · 휴가는 그룹웨어 자동 연동'}</div>
         </div>
 
         <div className="fa-kpi-card" style={{ '--kpi-accent': mMissing ? 'var(--red)' : 'var(--purple)' }}>
           <div className="fa-kpi-head">
-            <span className="fa-kpi-label">캡스 누락 · 소명 필요</span>
+            <span className="fa-kpi-label">{isMob ? '퇴근 기록 누락' : '캡스 누락 · 소명 필요'}</span>
             <div className={`fa-kpi-icon ${mMissing ? 'red' : 'purple'}`}>
               <CheckCircle2 size={16} />
             </div>
@@ -646,30 +701,32 @@ export function MyAttendanceView({
             {mMissing}
             <small>건</small>
           </div>
-          <div className="fa-kpi-sub">{mMissing ? '날짜 클릭 후 소명 증빙 등록' : '누락된 출입 기록 없음'}</div>
+          <div className="fa-kpi-sub">{isMob ? (mMissing ? '날짜 선택 후 소명' : '누락 없음') : (mMissing ? '날짜 클릭 후 소명 증빙 등록' : '누락된 출입 기록 없음')}</div>
         </div>
       </section>
 
       <section className="fa-card">
         <div className="fa-card-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <button type="button" className="fa-btn sm" onClick={() => onShiftMonth(-1)}>
+            <button type="button" className="fa-btn sm" aria-label="이전 달" onClick={() => onShiftMonth(-1)}>
               ◀
             </button>
             <h2 style={{ fontSize: 17, fontWeight: 800, minWidth: 110, textAlign: 'center' }}>
               {y}년 {m}월
             </h2>
-            <button type="button" className="fa-btn sm" onClick={() => onShiftMonth(1)}>
+            <button type="button" className="fa-btn sm" aria-label="다음 달" onClick={() => onShiftMonth(1)}>
               ▶
             </button>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-              <span className="fa-badge cyan">휴가</span>
-              <span className="fa-badge amber">+추가근무</span>
-              <span className="fa-badge blue">-조정사용</span>
-              <span className="fa-badge purple">근무시간 변경</span>
-              <span className="fa-badge wait">승인대기</span>
-              <span className="fa-badge red">누락·부족</span>
-            </div>
+            <MobileFold mobile={isMob} title="달력 범례">
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                <span className="fa-badge cyan">휴가</span>
+                <span className="fa-badge amber">+추가근무</span>
+                <span className="fa-badge blue">-조정사용</span>
+                <span className="fa-badge purple">근무시간 변경</span>
+                <span className="fa-badge wait">승인대기</span>
+                <span className="fa-badge red">누락·부족</span>
+              </div>
+            </MobileFold>
           </div>
           {isLead && (
             <button type="button" className="fa-btn primary" onClick={onOpenPeriod}>
@@ -687,7 +744,7 @@ export function MyAttendanceView({
             <div>금</div>
             <div style={{ color: 'var(--blue)' }}>토</div>
             <div style={{ color: 'var(--red)' }}>일</div>
-            <div>주 합계</div>
+            {!isMob && <div>주 합계</div>}
           </div>
           {weeks.map((w, wi) => {
             let wRec = 0;
@@ -708,6 +765,7 @@ export function MyAttendanceView({
                   key={d}
                   type="button"
                   disabled={!c.active}
+                  aria-label={`${d} ${hn || ''} ${tip}`.trim()}
                   data-tip={tip || undefined}
                   onClick={() => c.active && onOpenDay(actor.id, d)}
                   className={`fa-day-cell ${wd === 6 ? 'is-sat' : wd === 0 ? 'is-sun' : ''} ${hn ? 'is-holiday' : ''} ${
@@ -721,31 +779,33 @@ export function MyAttendanceView({
                     </span>
                     {hn && <span className="fa-day-hol">{hn}</span>}
                   </div>
-                  <div className="fa-day-chips">
-                    {c.sch?.badge && (
-                      <span className="fa-badge purple">{isMob ? c.sch.badge.replace(/^예외\s*/, '') : c.sch.badge}</span>
-                    )}
-                    {c.leaves.map((lv, idx) => (
-                      <span key={idx} className="fa-badge cyan">
-                        {shortLeaveLabel(lv, isMob)}
-                      </span>
-                    ))}
-                    {c.ot > 0 && <span className="fa-badge amber">+{fh(c.ot)}h</span>}
-                    {c.approvedAdj - c.cancelPendingAdj > 0 && (
-                      <span className="fa-badge blue">-{fh(c.approvedAdj - c.cancelPendingAdj)}h</span>
-                    )}
-                    {c.cancelPendingAdj > 0 && (
-                      <span className="fa-badge wait">{isMob ? `취소 -${fh(c.cancelPendingAdj)}h` : `취소대기 -${fh(c.cancelPendingAdj)}h`}</span>
-                    )}
-                    {c.pendingAdj > 0 && <span className="fa-badge wait">대기 -{fh(c.pendingAdj)}h</span>}
-                    {c.missingOut && !c.appeal ? (
-                      <span className="fa-badge red">{isMob ? '누락' : '퇴근누락'}</span>
-                    ) : c.appeal?.status === 'pending' ? (
-                      <span className="fa-badge wait">{isMob ? '소명' : '소명대기'}</span>
-                    ) : c.shortfall > 0 ? (
-                      <span className="fa-badge red">부족 {fh(c.shortfall)}h</span>
-                    ) : null}
-                  </div>
+                  {isMob ? <CompactDayChips day={c} /> : (
+                    <div className="fa-day-chips">
+                      {c.sch?.badge && (
+                        <span className="fa-badge purple">{c.sch.badge}</span>
+                      )}
+                      {c.leaves.map((lv, idx) => (
+                        <span key={idx} className="fa-badge cyan">
+                          {shortLeaveLabel(lv)}
+                        </span>
+                      ))}
+                      {c.ot > 0 && <span className="fa-badge amber">+{fh(c.ot)}h</span>}
+                      {c.approvedAdj - c.cancelPendingAdj > 0 && (
+                        <span className="fa-badge blue">-{fh(c.approvedAdj - c.cancelPendingAdj)}h</span>
+                      )}
+                      {c.cancelPendingAdj > 0 && (
+                        <span className="fa-badge wait">{`취소대기 -${fh(c.cancelPendingAdj)}h`}</span>
+                      )}
+                      {c.pendingAdj > 0 && <span className="fa-badge wait">대기 -{fh(c.pendingAdj)}h</span>}
+                      {c.missingOut && !c.appeal ? (
+                        <span className="fa-badge red">퇴근누락</span>
+                      ) : c.appeal?.status === 'pending' ? (
+                        <span className="fa-badge wait">소명대기</span>
+                      ) : c.shortfall > 0 ? (
+                        <span className="fa-badge red">부족 {fh(c.shortfall)}h</span>
+                      ) : null}
+                    </div>
+                  )}
                   {topNote && <div className="fa-day-note">{topNote}</div>}
                 </button>
               );
@@ -756,7 +816,7 @@ export function MyAttendanceView({
                 {weekCells}
                 <div className={`fa-week-sum ${wReal > 52 ? 'over' : ''}`}>
                   <b>{fh(wRec)}h</b>
-                  <small>인정 시간</small>
+                  <small>{isMob ? '주 인정 시간' : '인정 시간'}</small>
                   {wReal > 52 && (
                     <span className="fa-badge red" style={{ fontSize: 9.5 }}>
                       52h 초과
@@ -1093,41 +1153,43 @@ export function TeamAttendanceView({
 
   return (
     <>
-      {isLead && (
-        <LeadExpiryBanner
-          db={db}
-          expList={teamExp}
-          mode="team"
-          isMob={isMob}
-          onOpenRoundModal={onOpenRoundModal}
-          onOpenBulkRound={onOpenBulkRound}
-          onSwitchTab={onSwitchTab}
-        />
-      )}
+      <MobileFold mobile={isMob} title={alertTitle(teamExp, teamHi, teamNotices(db.notices, activeTeamId), isLead)}>
+        {isLead && (
+          <LeadExpiryBanner
+            db={db}
+            expList={teamExp}
+            mode="team"
+            isMob={isMob}
+            onOpenRoundModal={onOpenRoundModal}
+            onOpenBulkRound={onOpenBulkRound}
+            onSwitchTab={onSwitchTab}
+          />
+        )}
 
-      {isLead && (
-        <LeadHighBalanceBanner
-          db={db}
-          hiList={teamHi}
-          mode="team"
-          isMob={isMob}
-          onOpenRoundModal={onOpenRoundModal}
-          onSwitchTab={onSwitchTab}
-        />
-      )}
+        {isLead && (
+          <LeadHighBalanceBanner
+            db={db}
+            hiList={teamHi}
+            mode="team"
+            isMob={isMob}
+            onOpenRoundModal={onOpenRoundModal}
+            onSwitchTab={onSwitchTab}
+          />
+        )}
 
-      <NoticeBoard
-        notices={db.notices}
-        targetTeamId={activeTeamId}
-        isLead={isLead}
-        isMob={isMob}
-        noticeAll={noticeAll}
-        mobNoticeOpen={mobNoticeOpen}
-        onToggleNoticeAll={onToggleNoticeAll}
-        onToggleMobNotice={onToggleMobNotice}
-        onOpenNoticeForm={onOpenNoticeForm}
-        onViewNotice={onViewNotice}
-      />
+        <NoticeBoard
+          notices={db.notices}
+          targetTeamId={activeTeamId}
+          isLead={isLead}
+          isMob={isMob}
+          noticeAll={noticeAll}
+          mobNoticeOpen={mobNoticeOpen}
+          onToggleNoticeAll={onToggleNoticeAll}
+          onToggleMobNotice={onToggleMobNotice}
+          onOpenNoticeForm={onOpenNoticeForm}
+          onViewNotice={onViewNotice}
+        />
+      </MobileFold>
 
       <div className="fa-card">
         <div className="fa-card-header">
@@ -1139,13 +1201,13 @@ export function TeamAttendanceView({
                 </option>
               ))}
             </select>
-            <button type="button" className="fa-btn sm" onClick={() => onShiftMonth(-1)}>
+            <button type="button" className="fa-btn sm" aria-label="이전 달" onClick={() => onShiftMonth(-1)}>
               ◀
             </button>
             <b style={{ fontSize: 16, minWidth: 98, textAlign: 'center' }}>
               {y}년 {m}월
             </b>
-            <button type="button" className="fa-btn sm" onClick={() => onShiftMonth(1)}>
+            <button type="button" className="fa-btn sm" aria-label="다음 달" onClick={() => onShiftMonth(1)}>
               ▶
             </button>
             <div className="fa-filter-tabs" style={{ padding: 3 }}>
@@ -1168,7 +1230,7 @@ export function TeamAttendanceView({
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span className="fa-small fa-subt">발생(+) · 사용(-) · 휴가 위주 · 주황 모서리 마우스오버 시 사유·메모 표시</span>
+            <span className="fa-small fa-subt">{isMob ? '날짜를 눌러 상세 보기' : '발생(+) · 사용(-) · 휴가 위주 · 주황 모서리 마우스오버 시 사유·메모 표시'}</span>
             {isLead && (
               <button type="button" className="fa-btn primary sm" onClick={() => onOpenTeamDay(today)}>
                 + 팀 일정 등록
@@ -1541,51 +1603,55 @@ export function OvertimeView({
 
   return (
     <>
-      {isLead ? (
-        <>
-          <LeadExpiryBanner
-            db={db}
-            expList={expList}
-            mode="ot"
-            isMob={isMob}
-            onOpenRoundModal={onOpenRoundModal}
-            onOpenBulkRound={onOpenBulkRound}
-          />
-          <LeadHighBalanceBanner
-            db={db}
-            hiList={hiList}
-            mode="ot"
-            isMob={isMob}
-            onOpenRoundModal={onOpenRoundModal}
-          />
-        </>
-      ) : (
-        <>
-          {expList.length > 0 && (
-            <div className="fa-amber-banner">
-              <div className="fa-banner-left">
-                <AlertTriangle size={18} />
-                <span>
-                  <b>{db.settings?.warnDays ?? 20}일 안에 정산 종료</b> ·{' '}
-                  {expList
-                    .map((x) => `${x.m.name} ${fh(x.st.bal)}시간 (${x.r.end} 종료${x.nxt ? ` · ${x.nxt.no}차 예약됨` : ''})`)
-                    .join(' / ')}
-                </span>
+      <MobileFold mobile={isMob} title={isLead ? alertTitle(expList, hiList) : [
+        expList.length > 0 && '내 차수 마감 임박', hiList.length > 0 && `내 잔여 ${fh(settingHi)}h 초과`,
+      ].filter(Boolean).join(' · ')}>
+        {isLead ? (
+          <>
+            <LeadExpiryBanner
+              db={db}
+              expList={expList}
+              mode="ot"
+              isMob={isMob}
+              onOpenRoundModal={onOpenRoundModal}
+              onOpenBulkRound={onOpenBulkRound}
+            />
+            <LeadHighBalanceBanner
+              db={db}
+              hiList={hiList}
+              mode="ot"
+              isMob={isMob}
+              onOpenRoundModal={onOpenRoundModal}
+            />
+          </>
+        ) : (
+          <>
+            {expList.length > 0 && (
+              <div className="fa-amber-banner">
+                <div className="fa-banner-left">
+                  <AlertTriangle size={18} />
+                  <span>
+                    <b>{db.settings?.warnDays ?? 20}일 안에 정산 종료</b> ·{' '}
+                    {expList
+                      .map((x) => `${x.m.name} ${fh(x.st.bal)}시간 (${x.r.end} 종료${x.nxt ? ` · ${x.nxt.no}차 예약됨` : ''})`)
+                      .join(' / ')}
+                  </span>
+                </div>
               </div>
-            </div>
-          )}
-          {hiList.length > 0 && (
-            <div className="fa-amber-banner">
-              <div className="fa-banner-left">
-                <Clock size={18} />
-                <span>
-                  <b>내 조정 시간 {fh(settingHi)}시간 초과 ({fh(hiList[0].st.bal)}시간)</b> · 팀장과 조율해 근무조정 사용 일정을 잡아주세요.
-                </span>
+            )}
+            {hiList.length > 0 && (
+              <div className="fa-amber-banner">
+                <div className="fa-banner-left">
+                  <Clock size={18} />
+                  <span>
+                    <b>내 조정 시간 {fh(settingHi)}시간 초과 ({fh(hiList[0].st.bal)}시간)</b> · 팀장과 조율해 근무조정 사용 일정을 잡아주세요.
+                  </span>
+                </div>
               </div>
-            </div>
-          )}
-        </>
-      )}
+            )}
+          </>
+        )}
+      </MobileFold>
 
       {isLead && (
         <div className="fa-two-col">
@@ -1767,7 +1833,7 @@ export function OvertimeView({
             </div>
           </div>
           {isLead && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div className="fa-ot-tools" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <select className="fa-select" value={otTeam} onChange={(e) => onChangeOtTeam(e.target.value)}>
                 <option value="all">전체 팀</option>
                 {db.teams.map((t) => (
@@ -1776,54 +1842,56 @@ export function OvertimeView({
                   </option>
                 ))}
               </select>
-              <label className="fa-small fa-subt">
-                기본 차수{' '}
-                <select
-                  className="fa-select"
-                  style={{ minHeight: 30, padding: '3px 8px', fontSize: 12 }}
-                  value={defMonths}
-                  onChange={(e) => setDefMonths(Number(e.target.value))}
+              <MobileFold mobile={isMob} title="차수·알림 설정">
+                <label className="fa-small fa-subt">
+                  기본 차수{' '}
+                  <select
+                    className="fa-select"
+                    style={{ minHeight: 30, padding: '3px 8px', fontSize: 12 }}
+                    value={defMonths}
+                    onChange={(e) => setDefMonths(Number(e.target.value))}
+                  >
+                    <option value={3}>3개월</option>
+                    <option value={4}>4개월</option>
+                  </select>
+                </label>
+                <label className="fa-small fa-subt">
+                  경고{' '}
+                  <input
+                    type="number"
+                    className="fa-input"
+                    style={{ width: 60, display: 'inline-block' }}
+                    min={1}
+                    max={60}
+                    value={warnDays}
+                    onChange={(e) => setWarnDays(Number(e.target.value))}
+                  />
+                  일 전
+                </label>
+                <label className="fa-small fa-subt">
+                  알림{' '}
+                  <input
+                    type="number"
+                    className="fa-input"
+                    style={{ width: 66, display: 'inline-block' }}
+                    min={1}
+                    max={100}
+                    step={0.5}
+                    value={hiHours}
+                    onChange={(e) => setHiHours(Number(e.target.value))}
+                  />
+                  h↑
+                </label>
+                <button
+                  type="button"
+                  className="fa-btn sm"
+                  onClick={() => onSaveSettings({ defaultRoundMonths: defMonths, warnDays, hiHours })}
                 >
-                  <option value={3}>3개월</option>
-                  <option value={4}>4개월</option>
-                </select>
-              </label>
-              <label className="fa-small fa-subt">
-                경고{' '}
-                <input
-                  type="number"
-                  className="fa-input"
-                  style={{ width: 60, display: 'inline-block' }}
-                  min={1}
-                  max={60}
-                  value={warnDays}
-                  onChange={(e) => setWarnDays(Number(e.target.value))}
-                />
-                일 전
-              </label>
-              <label className="fa-small fa-subt">
-                알림{' '}
-                <input
-                  type="number"
-                  className="fa-input"
-                  style={{ width: 66, display: 'inline-block' }}
-                  min={1}
-                  max={100}
-                  step={0.5}
-                  value={hiHours}
-                  onChange={(e) => setHiHours(Number(e.target.value))}
-                />
-                h↑
-              </label>
-              <button
-                type="button"
-                className="fa-btn sm"
-                onClick={() => onSaveSettings({ defaultRoundMonths: defMonths, warnDays, hiHours })}
-              >
-                기준 저장
-              </button>
+                  기준 저장
+                </button>
+              </MobileFold>
               <button type="button" className="fa-btn sm" onClick={() => onOpenNewYearReset?.()}>
-                27년 1/1 1차 일괄 예약
+                {isMob ? '27년 1/1 일괄 예약' : '27년 1/1 1차 일괄 예약'}
               </button>
               <button type="button" className="fa-btn primary sm" onClick={() => onOpenBulkRound(null)}>
                 일괄 다음 차수 예약

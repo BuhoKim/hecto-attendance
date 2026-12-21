@@ -303,7 +303,7 @@ export default function MyPage() {
       </div>
 
       <main className="main-content">
-        <div className="top-bar">
+        <div className="top-bar has-mobile-actions">
           <div>
             <h1 style={{ fontSize: 20, fontWeight: 800, color: 'var(--text-1)' }}>{pageCopy.title}</h1>
             <p style={{ fontSize: 13, color: 'var(--text-2)', fontWeight: 500, marginTop: 2 }}>{pageCopy.subtitle}</p>
@@ -324,7 +324,7 @@ export default function MyPage() {
         </div>
 
         <div
-          className="card"
+          className="card profile-settings"
           style={{
             maxWidth: '1120px',
             margin: '0 auto',
@@ -339,7 +339,7 @@ export default function MyPage() {
                 </h3>
                 <p className="card-subtitle">{pageCopy.infoSubtitle}</p>
               </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div className="profile-badges" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <span className="badge blue">{pageCopy.profileBadge}</span>
                 <span className="badge amber">{pageCopy.passwordBadge}</span>
               </div>
@@ -354,9 +354,9 @@ export default function MyPage() {
                 {message && <div className="success-banner">{message}</div>}
                 {error && <div className="error-banner">{error}</div>}
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 0.8fr)', gap: 16, alignItems: 'stretch' }}>
+                <div className="mobile-form-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 0.8fr)', gap: 16, alignItems: 'stretch' }}>
                   <section className="card" style={{ display: 'grid', gap: 12 }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                    <div className="mobile-form-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                       <div>
                         <div className="form-label">{pageCopy.nameLabel}</div>
                         <input className="form-input" value={profile.name} readOnly />
@@ -373,7 +373,7 @@ export default function MyPage() {
                     </div>
 
                     <form onSubmit={handleProfileSave} style={{ display: 'grid', gap: 12 }}>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                      <div className="mobile-form-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                         <div>
                           <div className="form-label">{pageCopy.rankLabel}</div>
                           <select className="ui-select" value={profileDraft.rank} onChange={(e) => setProfileDraft((prev) => ({ ...prev, rank: e.target.value }))}>

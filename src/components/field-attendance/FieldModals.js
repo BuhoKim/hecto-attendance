@@ -85,6 +85,7 @@ export function DayDetailModal({
   const [adjReason, setAdjReason] = useState('');
   const [hoverSlotStart, setHoverSlotStart] = useState(null);
   const dragRef = useRef(null);
+  const touchSlot = useRef(null);
 
   const workSlots = buildWorkSlotsForSchedule(c.sch);
   const coveredSlotMap = new Map();
@@ -447,7 +448,7 @@ export function DayDetailModal({
         <div className="fa-modal-box">
           <h4>
             <span>{isLead ? '4' : '3'}. 근무조정(사용) 수기 신청</span>
-            <span className="fa-small fa-mute">시간 박스 클릭·드래그(30분 단위) · 점심 12~13시 자동 제외</span>
+            <span className="fa-small fa-mute">30분 단위 · 점심 12~13시 자동 제외</span>
           </h4>
           {c.adjs.length > 0 && (
             <div className="fa-req-list">
@@ -613,7 +614,8 @@ export function DayDetailModal({
                           onFocus={() => setHoverSlotStart(sl.startMin)}
                           onBlur={() => setHoverSlotStart(null)}
                           onPointerDown={(e) => {
-                            if (disabled) return;
+                            touchSlot.current = e.pointerType === 'touch' ? sl.startMin : null;
+                            if (disabled || touchSlot.current !== null) return;
                             e.preventDefault();
                             const shouldSelect = !selectedSet.has(sl.startMin);
                             dragRef.current = { active: true, mode: shouldSelect };
@@ -626,6 +628,13 @@ export function DayDetailModal({
                               setSlotSelected(sl.startMin, dragRef.current.mode);
                             }
                           }}
+                          onClick={() => {
+                            // A scroll cancels the touch click without changing the selection.
+                            if (touchSlot.current === sl.startMin) {
+                              touchSlot.current = null;
+                              setSlotSelected(sl.startMin, !selectedSet.has(sl.startMin));
+                            }
+                          }}
                           onKeyDown={(e) => {
                             if (disabled) return;
                             if (e.key === ' ' || e.key === 'Enter') {
@@ -634,6 +643,7 @@ export function DayDetailModal({
                             }
                           }}
                         >
+                          <span className="fa-slot-start">{sl.startStr}</span>
                           {sl.isLunch ? '점심' : covered ? covered.label : null}
                           {isHovered && (
                             <span className={`fa-slot-pill ${pillAlignClass}`}>
@@ -657,7 +667,10 @@ export function DayDetailModal({
                   선택 시간: <b style={{ color: 'var(--blue)' }}>{adjTimeRange}</b> (<b>{fh(selH)}h</b>)
                 </>
               ) : (
-                <span className="fa-mute">위 시간표에서 조정할 30분 박스를 클릭하거나 드래그해 선택하세요.</span>
+                <span className="fa-mute">
+                  <span className="fa-slot-desktop-help">위 시간표에서 조정할 30분 박스를 클릭하거나 드래그해 선택하세요.</span>
+                  <span className="fa-slot-touch-help">시작 시각을 누르면 30분씩 선택됩니다. 다시 누르면 해제됩니다.</span>
+                </span>
               )}
             </span>
             {selH > 0 && (
@@ -699,7 +712,7 @@ export function DayDetailModal({
       <div className="fa-modal-box">
         <h4>
           <span>{isLead ? '5' : '4'}. 날짜 메모</span>
-          <span className="fa-small fa-mute">팀 근태 마우스오버 · 모아보기에 함께 표시</span>
+          <span className="fa-small fa-mute">팀 근태와 사유 모아보기에 함께 표시됩니다.</span>
         </h4>
         {canEdit ? (
           <div className="fa-field-row">
@@ -1329,12 +1342,16 @@ export function BulkRoundModal({ db, candidates, preIds, today, onClose, onConfi
         <table className="fa-table m-cards">
           <thead>
             <tr>
-              <th>
-                <input
-                  type="checkbox"
-                  checked={selected.size === candidates.length && candidates.length > 0}
-                  onChange={(e) => toggleAll(e.target.checked)}
-                />
+              <th className="fa-select-all">
+                <label>
+                  <input
+                    type="checkbox"
+                    aria-label="전체 선택"
+                    checked={selected.size === candidates.length && candidates.length > 0}
+                    onChange={(e) => toggleAll(e.target.checked)}
+                  />
+                  <span>전체 선택</span>
+                </label>
               </th>
               <th>이름</th>
               <th>현재 차수</th>
@@ -1351,6 +1368,7 @@ export function BulkRoundModal({ db, candidates, preIds, today, onClose, onConfi
                   <td data-label="선택">
                     <input
                       type="checkbox"
+                      aria-label={`${c.m.name} 선택`}
                       checked={selected.has(c.m.id)}
                       onChange={(e) => {
                         const next = new Set(selected);
@@ -1464,12 +1482,16 @@ export function NewYearResetModal({ db, members, today, onClose, onConfirm }) {
         <table className="fa-table m-cards">
           <thead>
             <tr>
-              <th>
-                <input
-                  type="checkbox"
-                  checked={selected.size === members.length && members.length > 0}
-                  onChange={(e) => toggleAll(e.target.checked)}
-                />
+              <th className="fa-select-all">
+                <label>
+                  <input
+                    type="checkbox"
+                    aria-label="전체 선택"
+                    checked={selected.size === members.length && members.length > 0}
+                    onChange={(e) => toggleAll(e.target.checked)}
+                  />
+                  <span>전체 선택</span>
+                </label>
               </th>
               <th>이름</th>
               <th>팀</th>
@@ -1488,6 +1510,7 @@ export function NewYearResetModal({ db, members, today, onClose, onConfirm }) {
                   <td data-label="선택">
                     <input
                       type="checkbox"
+                      aria-label={`${m.name} 선택`}
                       checked={selected.has(m.id)}
                       onChange={(e) => {
                         const next = new Set(selected);

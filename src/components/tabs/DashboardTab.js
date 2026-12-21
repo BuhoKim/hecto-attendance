@@ -57,8 +57,7 @@ function StatCard({ label, value, colorClass, active, onClick, loading = false }
         textAlign: 'left',
         alignItems: 'flex-start',
         justifyContent: 'flex-start',
-        padding: '25px 18px 12px',
-        minHeight: '136px',
+        flexDirection: 'column',
       }}
     >
       <div className="kpi-label">{label}</div>
@@ -247,7 +246,7 @@ function DashboardTab({
         </div>
       </div>
 
-      <div className="kpi-grid">
+      <div className="kpi-grid dashboard-stats">
         <StatCard
           label="전체 재직 인원"
           value={stats.total}
@@ -282,14 +281,14 @@ function DashboardTab({
         />
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 0.9fr)', gap: 20, alignItems: 'start' }}>
+      <div className="dashboard-layout">
         <div className="card dashboard-main-card" style={{ padding: 0, overflow: 'hidden' }}>
           <div className="card-header" style={{ padding: '16px 18px 10px' }}>
             <div>
               <h3 className="card-title">실시간 임직원 근태 목록</h3>
               <p className="card-subtitle">오늘 기준 전체 직원의 상태와 출퇴근 기록</p>
             </div>
-            <div style={{ position: 'relative', minWidth: 220 }}>
+            <div className="dashboard-search">
               <Search style={{ position: 'absolute', left: 11, top: 10, width: 14, height: 14, color: 'var(--text-3)' }} />
               <input
                 type="text"
@@ -297,6 +296,7 @@ function DashboardTab({
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="이름/사번/부서 검색"
                 className="search-input"
+                aria-label="직원 검색"
                 style={{ paddingLeft: 32 }}
               />
             </div>
@@ -323,7 +323,7 @@ function DashboardTab({
               <tbody>
                 {loading ? (
                   Array.from({ length: 6 }).map((_, idx) => (
-                    <tr key={`skel-row-${idx}`}>
+                    <tr className="dashboard-loading" key={`skel-row-${idx}`}>
                       <td style={{ padding: '12px 14px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                           <div style={{ width: 32, height: 32, borderRadius: 10, background: 'var(--border-soft)', opacity: 0.6, animation: 'pulse 1.5s infinite ease-in-out' }} />
@@ -372,7 +372,7 @@ function DashboardTab({
                           const isLate = !!emp.isLate;
                           const avatarTone = getAvatarTone(emp.empNo || emp.emp_no || emp.name);
                           return (
-                            <tr key={`${emp.empNo || emp.emp_no || emp.name}-${emp.dept || ''}`}>
+                            <tr className="dashboard-person" key={`${emp.empNo || emp.emp_no || emp.name}-${emp.dept || ''}`}>
                               <td>
                                 <div className="dashboard-emp-cell">
                                   <div className="dashboard-avatar" style={{ background: avatarTone.bg, color: avatarTone.fg, overflow: 'hidden' }}>
@@ -391,8 +391,8 @@ function DashboardTab({
                                 </div>
                               </td>
                               <td className="dashboard-dept-cell">{emp.dept}</td>
-                              <td className="dashboard-time-cell" style={{ textAlign: 'center' }}>{emp.scheduleTime || '-'}</td>
-                              <td className="dashboard-time-cell" style={{ textAlign: 'center', color: isLate ? 'var(--amber)' : 'var(--green)', fontWeight: 600 }}>
+                              <td className="dashboard-time-cell" data-label="기준" style={{ textAlign: 'center' }}>{emp.scheduleTime || '-'}</td>
+                              <td className="dashboard-time-cell" data-label="출근" style={{ textAlign: 'center', color: isLate ? 'var(--amber)' : 'var(--green)', fontWeight: 600 }}>
                                 {emp.checkIn || '-'}
                                 {isLate ? <span className="status-dot amber" style={{ marginLeft: 6 }} title="지각" /> : null}
                               </td>
