@@ -488,6 +488,7 @@ export function NoticeBoard({
   onOpenNoticeForm,
   onViewNotice,
 }) {
+  const tName = targetTeamId && targetTeamId !== 'all' ? targetTeamId : '전체 팀';
   const list = teamNotices(notices, targetTeamId)
     .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || String(b.createdAt).localeCompare(String(a.createdAt)));
 
@@ -523,7 +524,6 @@ export function NoticeBoard({
     );
   }
   const visible = noticeAll ? list : list.slice(0, 2);
-  const tName = targetTeamId && targetTeamId !== 'all' ? targetTeamId : '전체 팀';
 
   if (isMob && !mobNoticeOpen) {
     const top = list[0];
