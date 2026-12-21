@@ -30,7 +30,7 @@ import {
   toMin,
 } from '@/lib/fieldAttendanceEngine';
 
-function ModalWrap({ wide = false, onClose, children }) {
+function ModalWrap({ wide = false, xl = false, onClose, children }) {
   return (
     <div
       className="fa-modal-wrap"
@@ -38,7 +38,7 @@ function ModalWrap({ wide = false, onClose, children }) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className={`fa-modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true">
+      <div className={`fa-modal ${xl ? 'xl' : wide ? 'wide' : ''}`} role="dialog" aria-modal="true">
         {children}
       </div>
     </div>
@@ -1213,7 +1213,7 @@ export function RoundManageModal({
   };
 
   return (
-    <ModalWrap wide onClose={onClose}>
+    <ModalWrap xl onClose={onClose}>
       <h3>{member.name} · 초과시간 차수 · 수동보정 관리</h3>
       <p className="fa-small fa-subt">
         정산 기간은 기본 3~4개월이며, 법적 정산 이슈 방지를 위해 <b>시작일 + 최대 6개월 이내</b>로만 지정할 수 있습니다. 지난 차수 잔여는 자동 이월되지 않으며 필요 시 아래 수동보정으로 추가할 수 있습니다.
@@ -1240,10 +1240,10 @@ export function RoundManageModal({
               const maxEnd = addDays(addMonths(val.start, 6), -1);
               return (
                 <tr key={`${r.no}_${r.start}`}>
-                  <td className="m-head" data-label="차수">
+                  <td className="m-head fa-nw" data-label="차수">
                     <b>{r.no}차</b> <small className="fa-mute">{roundMonthsLabel(r)}</small>
                   </td>
-                  <td data-label="상태">
+                  <td className="fa-nw" data-label="상태">
                     <span className={`fa-badge ${sc === 'active' ? 'green' : sc === 'reserved' ? 'purple' : 'gray'}`}>
                       {sc === 'active' ? `진행중 D-${diffDays(today, r.end)}` : sc === 'reserved' ? '예약됨' : '종료'}
                     </span>
@@ -1252,7 +1252,7 @@ export function RoundManageModal({
                     <input
                       type="date"
                       className="fa-input"
-                      style={{ width: 132 }}
+                      style={{ width: 140 }}
                       value={val.start}
                       onChange={(e) => setEdits((prev) => ({ ...prev, [r.start]: { ...val, start: e.target.value } }))}
                     />
@@ -1261,7 +1261,7 @@ export function RoundManageModal({
                     <input
                       type="date"
                       className="fa-input"
-                      style={{ width: 132 }}
+                      style={{ width: 140 }}
                       max={maxEnd}
                       value={val.end}
                       onChange={(e) => setEdits((prev) => ({ ...prev, [r.start]: { ...val, end: e.target.value } }))}

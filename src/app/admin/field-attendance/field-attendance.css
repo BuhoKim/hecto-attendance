@@ -968,14 +968,15 @@ table.fa-table th.n, table.fa-table td.n { text-align: right; font-variant-numer
   background: var(--bg-card);
   border: 1px solid var(--border-hover);
   border-radius: 20px;
-  width: min(650px, 100%);
+  width: min(680px, 100%);
   max-height: calc(100vh - 32px);
   overflow: auto;
-  padding: 20px;
+  padding: 22px 24px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
 }
 
-.fa-modal.wide { width: min(780px, 100%); }
+.fa-modal.wide { width: min(860px, 100%); }
+.fa-modal.xl { width: min(1040px, 100%); }
 .fa-modal h3 { font-size: 17px; font-weight: 800; margin-bottom: 4px; color: var(--text-1); }
 .fa-modal-box {
   border: 1px solid var(--border);
