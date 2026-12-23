@@ -12,6 +12,7 @@
     "employees": "node employees.js",
     "sync:employees": "node employees.js",
     "list:leave": "node list-hr-leaves.js",
+    "check:yuncha": "node check-hr-yuncha-access.js",
     "list:leave:latest": "node latest-approved-leaves.js",
     "backfill:leaves": "node backfill-leaves.js",
     "backfill:attendance:q1": "node backfill-attendance-range.js",
