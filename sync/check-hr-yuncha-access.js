@@ -10,7 +10,7 @@
  */
 
 const { loadSyncEnv } = require('./loadEnv');
-const mysql = require('mysql2/promise');
+const { createMysqlConnection } = require('./mysqlClient');
 
 loadSyncEnv();
 
@@ -69,7 +69,7 @@ async function main() {
   let conn = null;
 
   try {
-    conn = await mysql.createConnection(MYSQL_CONFIG);
+    conn = await createMysqlConnection(MYSQL_CONFIG);
 
     const probes = [
       await probeTable(conn, 'hr_yuncha_use', 'SELECT 1 FROM hr_yuncha_use LIMIT 1'),

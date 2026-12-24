@@ -1,7 +1,7 @@
 // Separate HR hub sender. Run as its own PM2 process on the HR-connected PC.
 const { loadSyncEnv } = require('./loadEnv');
 const { createSyncSupabaseClient } = require('./supabaseClient');
-const mysql = require('mysql2/promise');
+const { createMysqlConnection } = require('./mysqlClient');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -137,7 +137,7 @@ async function syncIncremental({ read, sendBatch, load, save, now = new Date() }
 async function readSourceWithTimeout(from, to) {
   let conn, timeout;
   try {
-    conn = await mysql.createConnection({ host: process.env.MYSQL_HOST, user: process.env.MYSQL_USER, password: process.env.MYSQL_PASSWORD, database: process.env.MYSQL_DATABASE, port: Number(process.env.MYSQL_PORT) || 3306, connectTimeout: 15000 });
+    conn = await createMysqlConnection({ host: process.env.MYSQL_HOST, user: process.env.MYSQL_USER, password: process.env.MYSQL_PASSWORD, database: process.env.MYSQL_DATABASE, port: Number(process.env.MYSQL_PORT) || 3306, connectTimeout: 15000 });
     return await Promise.race([
       readAttendance(conn, from, to),
       new Promise((_, reject) => { timeout = setTimeout(() => { conn.destroy(); reject(new Error('원본 출입 조회 시간 초과')); }, 60000); }),

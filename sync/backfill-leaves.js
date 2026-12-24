@@ -4,7 +4,7 @@
  */
 
 const { loadSyncEnv } = require('./loadEnv');
-const mysql = require('mysql2/promise');
+const { createMysqlConnection } = require('./mysqlClient');
 const { createSyncSupabaseClient } = require('./supabaseClient');
 
 loadSyncEnv();
@@ -143,7 +143,7 @@ async function processQueueOnce(conn) {
 async function runOnce() {
   let conn = null;
   try {
-    conn = await mysql.createConnection(MYSQL_CONFIG);
+    conn = await createMysqlConnection(MYSQL_CONFIG);
     const stats = await processQueueOnce(conn);
     if (stats.requested > 0) {
       log('INFO', '백필 큐 처리 완료', `요청 ${stats.requested}건 / 성공 ${stats.processed}건 / 실패 ${stats.failed}건 / 반영 ${stats.rows}건`);

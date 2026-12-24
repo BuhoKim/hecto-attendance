@@ -6,7 +6,7 @@
 
 const { loadSyncEnv } = require('./loadEnv');
 loadSyncEnv();
-const mysql = require('mysql2/promise');
+const { createMysqlConnection } = require('./mysqlClient');
 const { createSyncSupabaseClient } = require('./supabaseClient');
 const { employeeStateFromMysqlRow } = require('./employeeState');
 const { syncDepartmentCalendars, isNaverWorksConfigured } = require('./naverWorks');
@@ -131,7 +131,7 @@ async function runSync() {
 
   let conn = null;
   try {
-    conn = await mysql.createConnection(MYSQL_CONFIG);
+    conn = await createMysqlConnection(MYSQL_CONFIG);
 
     const empCount   = await syncEmployees(conn);
     const leaveCount = await syncLeaves(conn);
