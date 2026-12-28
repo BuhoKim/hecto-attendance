@@ -194,7 +194,7 @@ function LeadOverviewCards({
               ))}
               {pendingAccruals.length > 3 && (
                 <button type="button" className="fa-exp-chip" onClick={() => setExpandAccrual((v) => !v)}>
-                  {expandAccrual ? '접기' : `+${pendingAccruals.length - 3}명`}
+                  {expandAccrual ? '접기' : `+${pendingAccruals.length - 3}건`}
                 </button>
               )}
             </div>

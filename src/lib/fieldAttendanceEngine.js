@@ -868,12 +868,13 @@ export function expiringForLead(db, actor, today, teamFilter = 'all') {
 /**
  * List team members' daily checkout & accrual review items for lead approval.
  * When `date` is provided, returns all active team members on that date.
- * When `date` is omitted, returns all pending accrual items across active rounds (< today).
+ * When `date` is omitted, scans all pending accrual candidates (< today) regardless of round boundaries.
  */
 export function accrualItemsForLead(db, actor, today, { teamFilter = 'all', date = null } = {}) {
   const actorTeam = normalizeTeamKey(segAt(actor, today)?.teamId || actor?.dept || '');
   const members = (db.members || []).filter((m) => m.role !== 'admin');
   const startCutoff = db.settings?.accrualApprovalStartDate || '';
+  const yesterday = addDays(today, -1);
   const items = [];
 
   for (const m of members) {
@@ -901,12 +902,18 @@ export function accrualItemsForLead(db, actor, today, { teamFilter = 'all', date
       continue;
     }
 
-    const r = curRound(db.rounds, m.id, today);
-    if (!r?.start || !r?.end) continue;
-    const fromD = startCutoff && startCutoff > r.start ? startCutoff : r.start;
-    const endD = r.end < today ? r.end : addDays(today, -1);
-    if (fromD > endD) continue;
-    for (let d = fromD; d <= endD; d = nextIsoDay(d)) {
+    const candidateDates = new Set();
+    const capMap = db.caps?.[m.id] || {};
+    for (const d of Object.keys(capMap)) {
+      if (d <= yesterday && (!startCutoff || d >= startCutoff)) candidateDates.add(d);
+    }
+    for (const a of db.appeals || []) {
+      if (a.empId === m.id && a.status === 'approved' && a.date <= yesterday && (!startCutoff || a.date >= startCutoff)) {
+        candidateDates.add(a.date);
+      }
+    }
+
+    for (const d of candidateDates) {
       if (!isActiveOn(m, d)) continue;
       const seg = segAt(m, d);
       const tKey = normalizeTeamKey(seg?.teamId || m.dept || '');

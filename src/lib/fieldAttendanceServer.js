@@ -984,6 +984,12 @@ export async function loadFieldAttendancePayload(
       listMonthsInRange(active.start, cappedEnd, 6).forEach((m) => monthSet.add(m));
     }
   });
+  const accrualStartRaw = fieldSettingsRows?.[0]?.accrual_approval_start_date
+    ? String(fieldSettingsRows[0].accrual_approval_start_date).slice(0, 10)
+    : '2026-12-21';
+  if (accrualStartRaw && accrualStartRaw <= today) {
+    listMonthsInRange(accrualStartRaw, today, 6).forEach((m) => monthSet.add(m));
+  }
   const allNeededMonths = Array.from(monthSet).sort().slice(-6);
   const monthsToFetch = normalizedScope === 'month' ? [selectedMonth] : allNeededMonths;
   const pendingMonths = allNeededMonths.filter((m) => !monthsToFetch.includes(m));

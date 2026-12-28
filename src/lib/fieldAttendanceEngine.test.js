@@ -403,6 +403,74 @@ test('accrual approval allows downward adjustment in 0.5h steps and clamps above
   assert.equal(dec22.ot, 2.5);
 });
 
+test('accrualItemsForLead includes pending accruals across all employees even when round ended early or only future round exists', () => {
+  const db = baseDb();
+  db.adjRequests = [];
+  db.accrualReviews = [];
+  db.settings = {
+    ...db.settings,
+    accrualApprovalMode: 'leader',
+    accrualApprovalStartDate: '2026-12-21',
+  };
+  // Member 1: prior round ended before 12/21 and next round starts 2027-01-01
+  db.rounds['20240101'] = [
+    { no: 1, start: '2026-09-21', end: '2026-12-20', auto: false },
+    { no: 1, start: '2027-01-01', end: '2027-03-31', auto: false },
+  ];
+  // Member 2: only future round reserved
+  db.members.push({
+    id: '20250099',
+    name: '박수진A',
+    role: 'member',
+    dept: '사업관리 2팀',
+    joinDate: '2025-01-01',
+    leaveDate: null,
+    baseScheduleStart: '10:00',
+    baseScheduleEnd: '19:00',
+    assign: [{ teamId: '사업관리 2팀', projectId: 'p1', from: '2025-01-01', to: null }],
+  });
+  db.rounds['20250099'] = [{ no: 1, start: '2027-01-01', end: '2027-03-31', auto: false }];
+  // Member 3: no round entry at all, overtime via approved appeal
+  db.members.push({
+    id: '20250100',
+    name: '신경규',
+    role: 'member',
+    dept: '사업관리 1팀',
+    joinDate: '2025-01-01',
+    leaveDate: null,
+    baseScheduleStart: '10:00',
+    baseScheduleEnd: '19:00',
+    assign: [{ teamId: '사업관리 1팀', projectId: 'p1', from: '2025-01-01', to: null }],
+  });
+  db.rounds['20250100'] = [];
+
+  db.caps['20240101'] = {
+    '2026-12-22': { inTime: '10:00', outTime: '21:05' },
+  };
+  db.caps['20250099'] = {
+    '2026-12-28': { inTime: '10:00', outTime: '22:05' },
+  };
+  db.appeals = [
+    { id: 'ap_1', empId: '20250100', date: '2026-12-28', inTime: '10:00', outTime: '21:35', status: 'approved', reason: '누락 보정' },
+  ];
+
+  const lead = db.members[1];
+  const admin = { id: '__admin__', role: 'admin', dept: '사업관리 1팀' };
+  const today = '2026-12-29';
+
+  const teamPending = accrualItemsForLead(db, lead, today, { teamFilter: '사업관리 2팀' });
+  assert.deepEqual(
+    teamPending.map((x) => `${x.m.name}:${x.d}:${x.pendingOt}`),
+    ['박수진A:2026-12-28:3', '전민규:2026-12-22:2']
+  );
+
+  const allPending = accrualItemsForLead(db, admin, today, { teamFilter: 'all' });
+  assert.deepEqual(
+    allPending.map((x) => `${x.m.name}:${x.d}:${x.pendingOt}`),
+    ['박수진A:2026-12-28:3', '신경규:2026-12-28:2.5', '전민규:2026-12-22:2']
+  );
+});
+
 test('resolveMoveModalDefaults preserves mover current team and project when opening move modal', () => {
   const db = baseDb();
   const projects = [
