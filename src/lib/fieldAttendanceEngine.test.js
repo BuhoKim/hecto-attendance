@@ -18,6 +18,7 @@ import {
   nextRound,
   normalizeTeamKey,
   parseAdjReason,
+  resolveActorDefaultTeamId,
   resolveMoveModalDefaults,
   roundPeriodBadge,
   roundStatsForMember,
@@ -550,4 +551,50 @@ test('roundPeriodBadge handles ended, D-Day, active, and reserved rounds without
     label: '예약됨',
     badgeClass: 'purple',
   });
+});
+
+test('resolveActorDefaultTeamId selects the actor own active team on login and account switch', () => {
+  const db = baseDb();
+  const teams = FIELD_TEAMS;
+  const leadTeam3 = {
+    id: '20240099',
+    name: '하성민',
+    role: 'lead',
+    dept: '사업관리 3팀',
+    assign: [{ teamId: '사업관리 3팀', projectId: '', from: '2025-01-01', to: null }],
+  };
+  const movedLead = {
+    id: '20240100',
+    name: '이동팀장',
+    role: 'lead',
+    dept: '사업관리 2팀',
+    assign: [
+      { teamId: '사업관리 2팀', projectId: '', from: '2025-01-01', to: '2026-12-20' },
+      { teamId: '사업관리 3팀', projectId: '', from: '2026-12-21', to: null },
+    ],
+  };
+  const members = [...db.members, leadTeam3, movedLead];
+
+  assert.equal(
+    resolveActorDefaultTeamId({ teams, members, actor: leadTeam3, today: '2026-12-29' }),
+    '사업관리 3팀'
+  );
+  assert.equal(
+    resolveActorDefaultTeamId({ teams, members, actor: movedLead, today: '2026-12-29' }),
+    '사업관리 3팀'
+  );
+  assert.equal(
+    resolveActorDefaultTeamId({
+      teams,
+      members,
+      actor: null,
+      sessionUser: { isAdmin: true, dept: '사업관리 2팀' },
+      today: '2026-12-29',
+    }),
+    '사업관리 2팀'
+  );
+  assert.equal(
+    resolveActorDefaultTeamId({ teams, members, actor: null, sessionUser: null, today: '2026-12-29' }),
+    '사업관리 1팀'
+  );
 });

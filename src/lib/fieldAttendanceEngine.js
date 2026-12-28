@@ -951,3 +951,30 @@ export function accrualItemsForLead(db, actor, today, { teamFilter = 'all', date
     (a, b) => String(b.d).localeCompare(String(a.d)) || String(a.m.name).localeCompare(String(b.m.name), 'ko')
   );
 }
+
+/**
+ * Resolve the default team filter ID for the current actor (preferring active assignment over dept).
+ */
+export function resolveActorDefaultTeamId({ teams = [], members = [], actor = null, sessionUser = null, today = '' } = {}) {
+  const validTeamIds = new Set((teams || []).map((t) => normalizeTeamKey(t.id || t.name)).filter(Boolean));
+  const pickValid = (raw) => {
+    const key = normalizeTeamKey(raw);
+    if (!key) return '';
+    return validTeamIds.size === 0 || validTeamIds.has(key) ? key : '';
+  };
+
+  if (actor && actor.id !== '__admin__') {
+    const segTeam = today ? pickValid(segAt(actor, today)?.teamId) : '';
+    if (segTeam) return segTeam;
+    const deptTeam = pickValid(actor.dept);
+    if (deptTeam) return deptTeam;
+  }
+
+  const sessionTeam = pickValid(sessionUser?.dept);
+  if (sessionTeam) return sessionTeam;
+  if (validTeamIds.has('사업관리 1팀')) return '사업관리 1팀';
+
+  const firstMemberTeam = (members || []).map((m) => pickValid(m.dept)).find(Boolean);
+  if (firstMemberTeam) return firstMemberTeam;
+  return Array.from(validTeamIds)[0] || '사업관리 1팀';
+}

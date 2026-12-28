@@ -15,6 +15,7 @@ import {
   isActiveOn,
   nextRound,
   normalizeTeamKey,
+  resolveActorDefaultTeamId,
   roundStatsForMember,
   segAt,
   sortedRounds,
@@ -255,7 +256,7 @@ export default function FieldAttendanceAdminPage() {
   });
   const [tab, setTab] = useState('my');
   const [actorId, setActorId] = useState('__admin__');
-  const [activeTeamId, setActiveTeamId] = useState('사업관리 1팀');
+  const [activeTeamId, setActiveTeamId] = useState('');
   const [teamMode, setTeamMode] = useState('day');
   const [memoOpen, setMemoOpen] = useState(false);
   const [memoTab, setMemoTab] = useState('all');
@@ -275,6 +276,13 @@ export default function FieldAttendanceAdminPage() {
   const shellRef = useRef(null);
   const rawServerRef = useRef(null);
   const fetchSeqRef = useRef(0);
+  const actorIdRef = useRef('__admin__');
+  const manualTeamRef = useRef(false);
+
+  const handleChangeTeam = useCallback((nextTeamId) => {
+    manualTeamRef.current = true;
+    setActiveTeamId(nextTeamId);
+  }, []);
 
   const notify = useCallback((msg) => {
     const id = `${Date.now()}_${Math.random()}`;
@@ -306,19 +314,31 @@ export default function FieldAttendanceAdminPage() {
     if (su && !su.isAdmin) {
       const selfKey = normalizeEmpNoKey(su.empNo);
       matchedSelf = (merged?.members || []).find((m) => normalizeEmpNoKey(m.id) === selfKey) || null;
-      setActorId(matchedSelf ? matchedSelf.id : su.empNo || '__self__');
+      const resolvedActorId = matchedSelf ? matchedSelf.id : su.empNo || '__self__';
+      actorIdRef.current = resolvedActorId;
+      setActorId(resolvedActorId);
     }
 
     if (merged?.members?.length) {
+      const snapToday = merged?.today || '';
+      const targetActor =
+        su && !su.isAdmin
+          ? matchedSelf
+          : actorIdRef.current !== '__admin__'
+            ? (merged.members || []).find((m) => m.id === actorIdRef.current) || null
+            : null;
+      const preferredTeam = resolveActorDefaultTeamId({
+        teams: merged.teams,
+        members: merged.members,
+        actor: targetActor,
+        sessionUser: su,
+        today: snapToday,
+      });
       setActiveTeamId((cur) => {
-        const preferred = matchedSelf?.dept || (!su?.isAdmin ? su?.dept : '') || '';
-        const preferredKey = preferred ? normalizeTeamKey(preferred) : '';
-        if (preferredKey && (merged.teams || []).some((t) => t.id === preferredKey)) {
-          return cur && (merged.teams || []).some((t) => t.id === cur) ? cur : preferredKey;
-        }
-        const valid = (merged.teams || []).some((t) => t.id === cur);
-        if (valid) return cur;
-        return normalizeTeamKey(merged.members[0].dept || '사업관리 1팀');
+        const curKey = cur ? normalizeTeamKey(cur) : '';
+        const curValid = Boolean(curKey && (merged.teams || []).some((t) => normalizeTeamKey(t.id) === curKey));
+        if (manualTeamRef.current && curValid) return curKey;
+        return preferredTeam;
       });
     }
     writeSessionCache(snapshot);
@@ -460,12 +480,12 @@ export default function FieldAttendanceAdminPage() {
         rank: sessionUser?.rank || '관리자',
         empType: '관리자',
         role: 'admin',
-        dept: sessionUser?.dept || activeTeamId,
+        dept: sessionUser?.dept || activeTeamId || '사업관리 1팀',
         joinDate: '2024-01-01',
         leaveDate: null,
         baseScheduleStart: '10:00',
         baseScheduleEnd: '19:00',
-        assign: [{ teamId: activeTeamId, projectId: '', from: '2024-01-01', to: null }],
+        assign: [{ teamId: activeTeamId || '사업관리 1팀', projectId: '', from: '2024-01-01', to: null }],
       };
     }
 
@@ -485,12 +505,12 @@ export default function FieldAttendanceAdminPage() {
       rank: sessionUser?.rank || '',
       empType: leadFallback ? '팀장' : '정규직',
       role: leadFallback ? 'lead' : 'member',
-      dept: sessionUser?.dept || activeTeamId,
+      dept: sessionUser?.dept || activeTeamId || '사업관리 1팀',
       joinDate: '2025-01-01',
       leaveDate: null,
       baseScheduleStart: '10:00',
       baseScheduleEnd: '19:00',
-      assign: [{ teamId: normalizeTeamKey(sessionUser?.dept || activeTeamId), projectId: '', from: '2025-01-01', to: null }],
+      assign: [{ teamId: normalizeTeamKey(sessionUser?.dept || activeTeamId || '사업관리 1팀'), projectId: '', from: '2025-01-01', to: null }],
       notInFieldTeam: true,
     };
   }, [db, actorId, sessionUser, activeTeamId, isSessionAdmin]);
@@ -1304,11 +1324,22 @@ export default function FieldAttendanceAdminPage() {
                 value={actorId}
                 onChange={(e) => {
                   const nextId = e.target.value;
+                  actorIdRef.current = nextId;
+                  manualTeamRef.current = false;
                   setActorId(nextId);
-                  if (nextId !== '__admin__') {
-                    const m = (db.members || []).find((x) => x.id === nextId);
-                    if (m && m.role === 'member' && tab === 'admin') setTab('my');
-                  }
+                  setOtTeam('all');
+                  const targetMember =
+                    nextId === '__admin__' ? null : (db.members || []).find((x) => x.id === nextId) || null;
+                  setActiveTeamId(
+                    resolveActorDefaultTeamId({
+                      teams: db.teams,
+                      members: db.members,
+                      actor: targetMember,
+                      sessionUser,
+                      today,
+                    })
+                  );
+                  if (targetMember && targetMember.role === 'member' && tab === 'admin') setTab('my');
                 }}
               >
                 <option value="__admin__">{sessionUser?.name || '관리자'} (관리자 전체 뷰)</option>
@@ -1467,7 +1498,7 @@ export default function FieldAttendanceAdminPage() {
                 isMob={isMob}
                 noticeAll={noticeAll}
                 mobNoticeOpen={mobNoticeOpen}
-                onChangeTeam={setActiveTeamId}
+                onChangeTeam={handleChangeTeam}
                 onShiftMonth={shiftMonth}
                 onChangeTeamMode={setTeamMode}
                 onToggleMemoOpen={() => setMemoOpen((v) => !v)}
