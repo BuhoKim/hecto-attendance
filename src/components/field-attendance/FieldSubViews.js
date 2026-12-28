@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Calendar, CheckCircle2, Clock, Megaphone, SlidersHorizontal } from 'lucide-react';
 import {
   WEEKDAY_LABELS,
@@ -8,6 +8,7 @@ import {
   addDays,
   buildAccrualHourOptions,
   calcDayForMember,
+  calcDayGridScrollLeft,
   calcProjectedOtForTimes,
   curRound,
   diffDays,
@@ -1331,11 +1332,14 @@ export function TeamAttendanceView({
   onSwitchTab,
 }) {
   const [projFilter, setProjFilter] = useState('all');
+  const dayScrollRef = useRef(null);
+  const todayHeaderRef = useRef(null);
   const [y, m] = ym;
   const f = ds(y, m, 1);
   const l = ds(y, m, new Date(y, m, 0).getDate());
   const days = [];
   for (let d = f; d <= l; d = addDays(d, 1)) days.push(d);
+  const hasTodayInMonth = f <= today && today <= l;
 
   const isLead = actor.role === 'lead' || actor.role === 'admin';
   const rows = (db.members || []).filter((x) => {
@@ -1362,6 +1366,36 @@ export function TeamAttendanceView({
   const projOf = (pid) => (db.projects || []).find((p) => p.id === pid);
   const warnDays = db.settings?.warnDays ?? 20;
   const hiHours = db.settings?.hiHours ?? 20;
+  const hasRows = rows.length > 0;
+
+  useEffect(() => {
+    if (teamMode === 'week') return undefined;
+    const scrollEl = dayScrollRef.current;
+    if (!scrollEl) return undefined;
+
+    const frameId = window.requestAnimationFrame(() => {
+      const todayEl = todayHeaderRef.current;
+      if (!hasTodayInMonth || !todayEl) {
+        scrollEl.scrollLeft = 0;
+        return;
+      }
+      const scrollRect = scrollEl.getBoundingClientRect();
+      const todayRect = todayEl.getBoundingClientRect();
+      const stickyNm = scrollEl.querySelector('thead th.nm');
+      const stickyWidth = stickyNm ? stickyNm.getBoundingClientRect().width : 0;
+      const cellLeft = todayRect.left - scrollRect.left + scrollEl.scrollLeft;
+
+      scrollEl.scrollLeft = calcDayGridScrollLeft({
+        scrollWidth: scrollEl.scrollWidth,
+        clientWidth: scrollEl.clientWidth,
+        stickyWidth,
+        cellLeft,
+        cellWidth: todayRect.width,
+      });
+    });
+
+    return () => window.cancelAnimationFrame(frameId);
+  }, [teamMode, f, l, today, activeTeamId, projFilter, isMob, hasTodayInMonth, hasRows]);
 
   const renderRoundCell = (emp, rs) => {
     const r = curRound(db.rounds, emp.id, today);
@@ -1681,13 +1715,18 @@ export function TeamAttendanceView({
                 </table>
               </div>
             ) : (
-              <div className="fa-grid-scroll">
+              <div className="fa-grid-scroll" ref={dayScrollRef}>
                 <table className="fa-team-grid">
                   <thead>
                     <tr>
                       <th className="nm">이름 · 프로젝트</th>
                       {days.map((d) => (
-                        <th key={d} className={getDayKind(d, db.baseHolidays, db.customHolidays)}>
+                        <th
+                          key={d}
+                          ref={d === today ? todayHeaderRef : undefined}
+                          data-date={d}
+                          className={getDayKind(d, db.baseHolidays, db.customHolidays)}
+                        >
                           {Number(d.slice(8))}
                           <br />
                           <small className="fa-mute">{WEEKDAY_LABELS[dow(d)]}</small>

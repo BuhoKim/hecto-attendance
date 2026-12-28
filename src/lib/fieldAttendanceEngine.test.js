@@ -8,6 +8,7 @@ import {
   buildAccrualHourOptions,
   buildWorkSlotsForSchedule,
   calcDayForMember,
+  calcDayGridScrollLeft,
   calcProjectedOtForTimes,
   clampApprovedAccrualHours,
   curRound,
@@ -596,5 +597,52 @@ test('resolveActorDefaultTeamId selects the actor own active team on login and a
   assert.equal(
     resolveActorDefaultTeamId({ teams, members, actor: null, sessionUser: null, today: '2026-12-29' }),
     '사업관리 1팀'
+  );
+});
+
+test('calcDayGridScrollLeft keeps today column visible past sticky name column on desktop and mobile', () => {
+  // Desktop viewport on day 29: clamps cleanly to maxScroll so days 10..31 + summary stay visible
+  assert.equal(
+    calcDayGridScrollLeft({
+      scrollWidth: 2016,
+      clientWidth: 1400,
+      stickyWidth: 180,
+      cellLeft: 1692,
+      cellWidth: 54,
+    }),
+    616
+  );
+  // Mobile viewport on day 29: centers day 29 inside the non-sticky area [112..360]
+  assert.equal(
+    calcDayGridScrollLeft({
+      scrollWidth: 1610,
+      clientWidth: 360,
+      stickyWidth: 112,
+      cellLeft: 1344,
+      cellWidth: 44,
+    }),
+    1130
+  );
+  // Early in the month (day 2): clamps to 0
+  assert.equal(
+    calcDayGridScrollLeft({
+      scrollWidth: 2016,
+      clientWidth: 1400,
+      stickyWidth: 180,
+      cellLeft: 234,
+      cellWidth: 54,
+    }),
+    0
+  );
+  // Wide monitor where table fits without horizontal scroll
+  assert.equal(
+    calcDayGridScrollLeft({
+      scrollWidth: 1900,
+      clientWidth: 2000,
+      stickyWidth: 180,
+      cellLeft: 1692,
+      cellWidth: 54,
+    }),
+    0
   );
 });

@@ -978,3 +978,21 @@ export function resolveActorDefaultTeamId({ teams = [], members = [], actor = nu
   if (firstMemberTeam) return firstMemberTeam;
   return Array.from(validTeamIds)[0] || '사업관리 1팀';
 }
+
+/**
+ * Compute horizontal scrollLeft to keep the target day cell centered past the sticky left column.
+ */
+export function calcDayGridScrollLeft({
+  scrollWidth = 0,
+  clientWidth = 0,
+  stickyWidth = 0,
+  cellLeft = 0,
+  cellWidth = 0,
+} = {}) {
+  const maxScroll = Math.max(0, Number(scrollWidth || 0) - Number(clientWidth || 0));
+  if (maxScroll <= 0) return 0;
+  const visibleArea = Math.max(0, Number(clientWidth || 0) - Number(stickyWidth || 0));
+  const centered =
+    Number(cellLeft || 0) - Number(stickyWidth || 0) - Math.max(0, (visibleArea - Number(cellWidth || 0)) / 2);
+  return Math.max(0, Math.min(maxScroll, Math.round(centered)));
+}
