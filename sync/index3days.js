@@ -5,7 +5,7 @@
  */
 
 const { loadSyncEnv } = require('./loadEnv');
-const mysql = require('mysql2/promise');
+const { createMysqlConnection } = require('./mysqlClient');
 const { createSyncSupabaseClient } = require('./supabaseClient');
 
 loadSyncEnv();
@@ -257,7 +257,7 @@ async function main() {
 
   let conn = null;
   try {
-    conn = await mysql.createConnection(MYSQL_CONFIG);
+    conn = await createMysqlConnection(MYSQL_CONFIG);
 
     const secomCount = await syncSecomAttendance(conn);
     log('INFO', `세콤 동기화 완료: ${secomCount}건`);

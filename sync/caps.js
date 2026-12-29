@@ -12,7 +12,7 @@
  */
 
 const { loadSyncEnv } = require('./loadEnv');
-const mysql = require('mysql2/promise');
+const { createMysqlConnection } = require('./mysqlClient');
 const { createSyncSupabaseClient } = require('./supabaseClient');
 
 loadSyncEnv();
@@ -170,7 +170,7 @@ async function runSync() {
 
   let conn = null;
   try {
-    conn = await mysql.createConnection(MYSQL_CONFIG);
+    conn = await createMysqlConnection(MYSQL_CONFIG);
     const attCount = await syncAttendance(conn);
     const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
     log('INFO', `동기화 완료 (${elapsed}s)`, `출입기록 ${attCount}건`);

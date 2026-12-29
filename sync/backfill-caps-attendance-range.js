@@ -1,6 +1,6 @@
 /** Backfill CAPS (tenter) attendance records into Supabase. */
 const { loadSyncEnv } = require('./loadEnv');
-const mysql = require('mysql2/promise');
+const { createMysqlConnection } = require('./mysqlClient');
 const { createSyncSupabaseClient } = require('./supabaseClient');
 
 loadSyncEnv();
@@ -43,7 +43,7 @@ async function run() {
   const to = compactDate(RANGE_TO);
   if (!from || !to || from > to) throw new Error('ATTENDANCE_BACKFILL_FROM/TO를 YYYY-MM-DD로 입력하세요.');
   console.log(`[caps-backfill] 시작 | ${from} ~ ${to} | E_GROUP=${CAPS_E_GROUP}`);
-  const conn = await mysql.createConnection(mysqlConfig);
+  const conn = await createMysqlConnection(mysqlConfig);
   try {
     const [rows] = await conn.execute(`
       SELECT e.I_EMPLOY_NO AS emp_no, t.E_IDNO AS idno, t.E_CARD AS card_no,

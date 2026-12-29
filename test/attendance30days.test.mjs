@@ -12,6 +12,7 @@ function loadWorker() {
     console: { log() {} },
     require(name) {
       if (name === './loadEnv') return { loadSyncEnv() {} };
+      if (name === './mysqlClient') return {};
       if (name === 'mysql2/promise') return {};
       if (name === './supabaseClient') return {
         createSyncSupabaseClient: () => ({

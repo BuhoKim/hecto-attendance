@@ -14,7 +14,7 @@
  */
 
 const { loadSyncEnv } = require('./loadEnv');
-const mysql = require('mysql2/promise');
+const { createMysqlConnection } = require('./mysqlClient');
 const { createSyncSupabaseClient } = require('./supabaseClient');
 
 loadSyncEnv();
@@ -88,7 +88,7 @@ async function run() {
   const { fromDate, toDate, fromCompact, fromTimestamp, toTimestamp } = toRangeEndpoints(RANGE_FROM, RANGE_TO);
   log('INFO', '범위 백필 시작', `${fromDate} ~ ${toDate}`);
 
-  const conn = await mysql.createConnection(MYSQL_CONFIG);
+  const conn = await createMysqlConnection(MYSQL_CONFIG);
   try {
     const { data: employees, error: empErr } = await supabase
       .from('sa_employees')
